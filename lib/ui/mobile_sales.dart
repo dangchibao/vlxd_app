@@ -29,8 +29,11 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
       useSafeArea: true,
       builder: (sheetContext) => SizedBox(
         height: MediaQuery.sizeOf(sheetContext).height * .90,
-        child: GetBuilder<ShopController>(
-          builder: (_) => const CartPanel(compact: true),
+        child: SafeArea(
+          top: false,
+          child: GetBuilder<ShopController>(
+            builder: (_) => const CartPanel(compact: true),
+          ),
         ),
       ),
     );
@@ -43,7 +46,8 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
     required Key key,
     bool accent = false,
   }) {
-    return Expanded(
+    return SizedBox(
+      width: 76,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Tooltip(
@@ -56,13 +60,26 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
               onTap: onTap,
               borderRadius: BorderRadius.circular(10),
               child: SizedBox(
-                height: 46,
-                child: Center(
-                  child: Icon(
-                    icon,
-                    size: 23,
-                    color: onTap == null ? const Color(0xFF9BADBF) : blue,
-                  ),
+                height: 62,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 22, color: onTap == null ? const Color(0xFF9BADBF) : blue),
+                    const SizedBox(height: 4),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Text(
+                      switch (label) {
+                        'Tạo sản phẩm' => 'Tạo hàng',
+                        'Khôi phục giỏ nháp' => 'Giỏ nháp',
+                        'Quét / nhập mã' => 'Quét mã',
+                        'Hóa đơn đã bán' => 'Hóa đơn',
+                        'Trạng thái đồng bộ' => 'Đồng bộ',
+                        'Báo giá đã lưu' => 'Báo giá',
+                        _ => 'Lịch sử',
+                      },
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: onTap == null ? const Color(0xFF657993) : blue),
+                    )),
+                  ],
                 ),
               ),
             ),
@@ -74,7 +91,9 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
 
   Widget _quickActions(BuildContext context, ShopController c) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-    child: Row(
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
       key: const ValueKey('mobile-sales-actions'),
       children: [
         _action(
@@ -110,7 +129,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         ),
         _action(
           key: const ValueKey('open-offline-orders'),
-          label: 'Đơn chờ đồng bộ',
+          label: 'Trạng thái đồng bộ',
           icon: Icons.cloud_off_outlined,
           onTap: c.isLive
               ? () => Navigator.push(
@@ -122,6 +141,12 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
               : null,
         ),
         _action(
+          key: const ValueKey('mobile-quotations'),
+          label: 'Báo giá đã lưu',
+          icon: Icons.request_quote_outlined,
+          onTap: () => _openSavedQuotes(context),
+        ),
+        _action(
           key: const ValueKey('mobile-order-history'),
           label: 'Lịch sử đơn hàng',
           icon: Icons.receipt_long_outlined,
@@ -131,6 +156,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
           ),
         ),
       ],
+    ),
     ),
   );
 
@@ -157,7 +183,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(width: 64, height: 88, child: ProductPicture(p)),
+                SizedBox(width: 64, height: 88, child: ProductPicture(p, fit: BoxFit.contain)),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -398,7 +424,8 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         Container(
           color: const Color(0xFFF4F7FC),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 3),
-          child: TextField(
+          child: TextFormField(
+            initialValue: c.query,
             key: const ValueKey('mobile-sales-search'),
             onChanged: (value) {
               c.query = value;
@@ -418,7 +445,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         ),
         _quickActions(context, c),
         SizedBox(
-          height: 43,
+          height: MediaQuery.textScalerOf(context).scale(43).clamp(43.0, 72.0).toDouble(),
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             scrollDirection: Axis.horizontal,

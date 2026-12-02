@@ -98,7 +98,7 @@ void main() {
       lines: const [
         OfflineCheckoutLine(
           productId: 'product-001',
-          area: 5,
+          area: 50000,
           note: 'Giao buổi chiều',
           quotedPrice: 200000,
           quotedRatio: 1,
@@ -128,7 +128,7 @@ void main() {
     expect(restored.paid, command.paid);
     expect(restored.ship, command.ship);
     expect(restored.hold, isTrue);
-    expect(restored.lines.single.area, 5);
+    expect(restored.lines.single.area, 50000);
     expect(restored.lines.single.note, 'Giao buổi chiều');
     expect(restored.lines.single.quotedPrice, 200000);
   });
@@ -146,7 +146,7 @@ void main() {
       lines: const [
         OfflineCheckoutLine(
           productId: 'product-001',
-          area: 10,
+          area: 100000,
           note: '',
           quotedPrice: 150000,
           quotedRatio: 1,

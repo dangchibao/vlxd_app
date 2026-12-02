@@ -1,5 +1,8 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -25,6 +28,38 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // Convert Flutter's UTF-8 title directly for the Unicode Win32 API.
+  flutter::MethodChannel<flutter::EncodableValue> window_channel(
+      flutter_controller_->engine()->messenger(), "vlxd/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel.SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        if (call.method_name() != "setTitle") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* title = call.arguments()
+                                ? std::get_if<std::string>(call.arguments())
+                                : nullptr;
+        if (title == nullptr) {
+          result->Error("invalid_title", "Expected a window title.");
+          return;
+        }
+        const int length = ::MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, title->c_str(), -1, nullptr, 0);
+        if (length == 0) {
+          result->Error("invalid_title", "Invalid UTF-8 window title.");
+          return;
+        }
+        std::wstring wide_title(length, L'\0');
+        if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title->c_str(),
+                                  -1, wide_title.data(), length) == 0 ||
+            !::SetWindowTextW(GetHandle(), wide_title.c_str())) {
+          result->Error("set_title_failed", "Unable to set the window title.");
+          return;
+        }
+        result->Success();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -51,6 +86,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Keep minimum sizing in the Unicode runner without subclassing the window.
+  if (message == WM_GETMINMAXINFO) {
+    auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+    const UINT window_dpi = ::GetDpiForWindow(hwnd);
+    const int dpi = window_dpi == 0 ? USER_DEFAULT_SCREEN_DPI
+                                    : static_cast<int>(window_dpi);
+    limits->ptMinTrackSize.x = ::MulDiv(1000, dpi, USER_DEFAULT_SCREEN_DPI);
+    limits->ptMinTrackSize.y = ::MulDiv(700, dpi, USER_DEFAULT_SCREEN_DPI);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

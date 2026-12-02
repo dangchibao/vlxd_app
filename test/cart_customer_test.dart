@@ -45,7 +45,7 @@ void main() {
         final customer = c.data.customers.singleWhere(
           (p) => p['name'] == 'Khách mới chị Hương',
         );
-        final selector = find.byType(DropdownButtonFormField<String>);
+        final selector = find.byKey(ValueKey<String>(customer['id'] as String));
         expect(
           tester.widget<DropdownButtonFormField<String>>(selector).initialValue,
           customer['id'],
@@ -71,6 +71,7 @@ void main() {
         }
 
         // Opening the list proves the saved customer is also available for later selection.
+        await tester.ensureVisible(selector);
         await tester.tap(selector);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Khách mới chị Hương').last);
@@ -101,6 +102,7 @@ void main() {
     final c = Get.put(ShopController(repository, ShopData.sample()))
       ..enterDemo(Role.sales);
     final count = c.data.customers.length;
+    final customerSelector = find.byKey(const ValueKey<String>(''));
     await tester.pumpWidget(
       const GetMaterialApp(home: Scaffold(body: CartPanel(compact: true))),
     );
@@ -111,6 +113,13 @@ void main() {
     await tester.tap(find.text('Hủy'));
     await tester.pumpAndSettle();
     expect(c.data.customers.length, count);
+    expect(customerSelector, findsOneWidget);
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(customerSelector)
+          .initialValue,
+      '',
+    );
     repository.fail = true;
     await tester.tap(find.text('Thêm khách hàng mới'));
     await tester.pumpAndSettle();
@@ -123,14 +132,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hủy'));
     await tester.pumpAndSettle();
+    // Compact carts now mount both the customer and payment-channel fields.
+    // Verify the actual customer field, not an arbitrary string dropdown.
+    expect(customerSelector, findsOneWidget);
     expect(
       tester
-          .widget<DropdownButtonFormField<String>>(
-            find.byType(DropdownButtonFormField<String>),
-          )
+          .widget<DropdownButtonFormField<String>>(customerSelector)
           .initialValue,
       '',
     );
+    expect(c.data.customers.length, count);
+    expect(find.text('Khách chưa lưu'), findsNothing);
+    expect(find.text('Khách lỗi mạng'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

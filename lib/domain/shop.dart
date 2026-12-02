@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'admin_epoch.dart';
 import 'unit_rules.dart';
 
 import 'package:uuid/uuid.dart';
@@ -11,6 +12,9 @@ typedef Json = Map<String, dynamic>;
 int areaUnits(num squareMetres) => (squareMetres * 10000).round();
 int lineMoney(int area, int price) =>
     (area ~/ 10000) * price + ((area % 10000) * price + 5000) ~/ 10000;
+
+const maxCheckoutLineArea = 10000000000;
+const maxCheckoutTotal = 9000000000000;
 
 enum Role { owner, sales, driver, other }
 
@@ -37,6 +41,7 @@ class Actor {
 class Product {
   String id, code, name, size, supplier, note;
   String unitLabel;
+  String categoryLabel;
   // Empty on legacy records: ratio was historically '1 thùng = N base units'.
   String secondaryUnitLabel;
   int price, ratio, minimum;
@@ -60,6 +65,7 @@ class Product {
     this.archivedFromLists = false,
     this.note = '',
     this.unitLabel = '',
+    this.categoryLabel = '',
     this.secondaryUnitLabel = '',
     List<String>? images,
     List<Json>? lots,
@@ -163,6 +169,8 @@ String mergeLineNotes(Iterable<String> notes) =>
     notes.map((v) => v.trim()).where((v) => v.isNotEmpty).toSet().join('\n');
 
 class ShopData {
+  // Only populated from server metadata or a cached server snapshot.
+  int adminEpoch;
   factory ShopData.empty() => ShopData(
     products: [],
     orders: [],
@@ -173,6 +181,7 @@ class ShopData {
     notifications: [],
     stockMoves: [],
   );
+  List<Json> businessEntries;
   List<Product> products;
   List<Json> orders,
       customers,
@@ -182,6 +191,8 @@ class ShopData {
       notifications,
       stockMoves;
   ShopData({
+    this.adminEpoch = 0,
+    List<Json>? businessEntries,
     required this.products,
     required this.orders,
     required this.customers,
@@ -190,9 +201,25 @@ class ShopData {
     required this.audit,
     required this.notifications,
     required this.stockMoves,
-  });
+  }) : businessEntries = businessEntries ?? [] {
+    final groups = <String, Json>{};
+    for (final row in this.businessEntries.where((r) => r['kind'] == 'productGroup')) {
+      final id = row['ref'];
+      final note = row['note'];
+      if (id is! String || note is! String || note.length > 80) continue;
+      final previous = groups[id];
+      if (previous == null ||
+          '${row['at']}:${row['id']}'.compareTo('${previous['at']}:${previous['id']}') > 0) {
+        groups[id] = row;
+      }
+    }
+    for (final p in products) {
+      p.categoryLabel = groups[p.id]?['note'] as String? ?? '';
+    }
+  }
   Json toJson() => {
     'schema': 1,
+    if (adminEpoch != 0) 'adminEpoch': adminEpoch,
     'products': products.map((p) => p.toJson()).toList(),
     'orders': orders,
     'customers': customers,
@@ -201,6 +228,7 @@ class ShopData {
     'audit': audit,
     'notifications': notifications,
     'stockMoves': stockMoves,
+    'businessEntries': businessEntries,
   };
   factory ShopData.fromJson(Json j) {
     if (j['schema'] != 1) {
@@ -209,6 +237,7 @@ class ShopData {
     List<Json> rows(String key) =>
         (j[key] as List).map((x) => Json.from(x)).toList();
     return ShopData(
+      adminEpoch: parseAdminEpoch(j['adminEpoch']),
       products: (j['products'] as List)
           .map((p) => Product.fromJson(Json.from(p)))
           .toList(),
@@ -219,13 +248,21 @@ class ShopData {
       audit: rows('audit'),
       notifications: rows('notifications'),
       stockMoves: rows('stockMoves'),
+      businessEntries: j['businessEntries'] == null ? [] : rows('businessEntries'),
     );
   }
   ShopData copy() => ShopData.fromJson(jsonDecode(jsonEncode(toJson())));
   Product product(String id) => products.firstWhere((p) => p.id == id);
-  void log(Actor actor, String action, String target, String detail) {
+  void log(
+    Actor actor,
+    String action,
+    String target,
+    String detail, {
+    Json? refundVoucher,
+  }) {
+    final eventId = const Uuid().v4();
     audit.insert(0, {
-      'id': const Uuid().v4(),
+      'id': refundVoucher == null ? eventId : 'PC-$eventId',
       'actor': actor.id,
       if (actor.displayName?.trim().isNotEmpty == true)
         'actorName': actor.displayName!.trim(),
@@ -233,6 +270,7 @@ class ShopData {
       'target': target,
       'detail': detail,
       'at': DateTime.now().toUtc().toIso8601String(),
+      'refundVoucher': ?refundVoucher,
     });
   }
 
@@ -421,6 +459,9 @@ class ShopData {
 
   void saveProduct(Product p, Actor actor, {Product? expected}) {
     actor.requireAccess();
+    if (p.categoryLabel.trim().length > 80) {
+      throw ArgumentError('Tên nhóm hàng tối đa 80 ký tự.');
+    }
     // Firestore transactions read the freshest version for every retry.
     // Reconcile only editable product fields; stock lots may have changed
     // independently through sales or receiving on another device.
@@ -550,6 +591,7 @@ class ShopData {
       );
     }
     final merged = Product.fromJson(p.toJson());
+    merged.categoryLabel = current?.categoryLabel ?? '';
     if (expected != null && !editedLots) {
       // No stock quantity, reserved count, cost, batch ID or lot number from
       // an older modal may overwrite the transaction's live inventory state.
@@ -938,8 +980,12 @@ class ShopData {
     required Actor actor,
     String negativeReason = '',
     int discount = 0,
+    String? paymentMethod,
   }) {
     actor.requireAccess();
+    if (paymentMethod != null && !['cash', 'bank'].contains(paymentMethod)) {
+      throw ArgumentError('Phương thức thanh toán không hợp lệ.');
+    }
     final existing = orders.where((o) => o['requestId'] == requestId);
     if (existing.isNotEmpty) return existing.first;
     if (requestId.isEmpty || lines.isEmpty || paid < 0 || ship < 0) {
@@ -957,7 +1003,7 @@ class ShopData {
           'Lưu ý sản phẩm tối đa 1.000 ký tự; rút gọn trước khi chốt đơn.',
         );
       }
-      if (line.area <= 0 || line.area > 10000000000) {
+      if (line.area <= 0 || line.area > maxCheckoutLineArea) {
         throw ArgumentError(
           'Số lượng không hợp lệ hoặc vượt giới hạn một phiếu.',
         );
@@ -1010,7 +1056,7 @@ class ShopData {
     }
     subtotal -= discount;
     final total = subtotal + ship;
-    if (total > 9000000000000) {
+    if (total > maxCheckoutTotal) {
       throw ArgumentError('Giá trị đơn vượt giới hạn một phiếu.');
     }
     if (paid > total) throw ArgumentError('Tiền thu vượt tổng đơn.');
@@ -1154,6 +1200,7 @@ class ShopData {
               {
                 'id': '$requestId-first',
                 'amount': paid,
+                'method': ?paymentMethod,
                 'at': at,
                 'actor': actor.id,
               },
@@ -1196,6 +1243,7 @@ class ShopData {
     String reason,
     Actor actor, {
     required bool cashWasReturned,
+    String refundMethod = '',
   }) {
     actor.requireAdmin();
     if (reason.trim().length < 5) {
@@ -1205,7 +1253,11 @@ class ShopData {
     if (o['status'] != 'Đã bán') {
       throw StateError('Chỉ trả toàn bộ đơn đã bán, chưa trả lần nào.');
     }
-    final paid = collected(o);
+    final paid = netCollected(o);
+    final method = refundMethod.trim();
+    if (paid > 0 && !['', 'Tiền mặt', 'Chuyển khoản', 'Đã hoàn thủ công'].contains(method)) {
+      throw ArgumentError('Chọn Tiền mặt hoặc Chuyển khoản cho khoản hoàn.');
+    }
     if (paid > 0 && !cashWasReturned) {
       throw StateError(
         'Đơn đã thu tiền. Phải xác nhận đã hoàn tiền ngoài phần mềm.',
@@ -1220,12 +1272,17 @@ class ShopData {
         'Đơn có giao hàng liên quan: xử lý giao hàng trước khi trả.',
       );
     }
-    _checkBookChange(o['customerId'] as String, -(o['total'] as int), -paid);
+    _checkBookChange(
+      o['customerId'] as String,
+      -(o['total'] as int),
+      -settledAmount(o),
+    );
     // Validate ALL references before mutating any quantity.
     final restocks = <({Product product, Json lot, int quantity})>[];
     for (final raw in o['lines'] as List) {
       final line = Json.from(raw as Map);
       final p = product(line['productId'] as String);
+      var allocated = 0;
       for (final item in line['allocations'] as List) {
         final allocation = Json.from(item as Map);
         final matches = p.lots.where((l) => l['id'] == allocation['lot']);
@@ -1234,11 +1291,15 @@ class ShopData {
             'Thiếu lô gốc của $orderId; không được cộng tồn bằng tay.',
           );
         }
+        allocated += allocation['area'] as int;
         restocks.add((
           product: p,
           lot: matches.single,
           quantity: allocation['area'] as int,
         ));
+      }
+      if (allocated <= 0 || allocated != line['area']) {
+        throw StateError('Phân bổ lô không khớp số lượng trả.');
       }
     }
     final at = DateTime.now().toUtc().toIso8601String();
@@ -1262,14 +1323,17 @@ class ShopData {
     o['returnedBy'] = actor.id;
     o['returnReason'] = reason.trim();
     // refund records cash actually paid back, NOT a scheduled payout.
-    o['refund'] = paid;
-    o['refundMethod'] = paid == 0 ? 'Không phát sinh' : 'Đã hoàn thủ công';
+    o['refund'] = collected(o);
+    if (paid > 0) o['refundMethod'] = method.isEmpty ? 'Đã hoàn thủ công' : method;
     log(
       actor,
       'Trả toàn bộ đơn và hoàn tiền',
       orderId,
       'Trả ${restocks.length} phân bổ lô, hoàn $paid đ (ngoài ứng dụng). '
           'Lý do: ${reason.trim()}',
+      refundVoucher: paid > 0
+          ? _refundVoucher(o, paid, o['refundMethod'] as String)
+          : null,
     );
   }
 
@@ -1278,6 +1342,61 @@ class ShopData {
       .fold<int>(0, (v, p) => v + (p['amount'] as int));
   static int netCollected(Json order) =>
       collected(order) - ((order['refund'] as int?) ?? 0);
+
+  static bool hasOpenBalance(Json order) =>
+      !['Đã hủy', 'Đã trả hàng'].contains(order['status']);
+
+  static int settledAmount(Json order) => hasOpenBalance(order)
+      ? netCollected(order).clamp(0, order['total'] as int)
+      : 0;
+
+  static int balanceDue(Json order) => hasOpenBalance(order)
+      ? (order['total'] as int) - settledAmount(order)
+      : 0;
+
+  static int retainedOverpayment(Json order) => hasOpenBalance(order)
+      ? max(0, netCollected(order) - (order['total'] as int))
+      : 0;
+
+  Json _refundVoucher(Json order, int amount, String method) => {
+    'amount': amount,
+    'date': DateTime.now()
+        .toUtc()
+        .add(const Duration(hours: 7))
+        .toIso8601String()
+        .substring(0, 10),
+    'method': method,
+    'beneficiary': (order['customerName'] as String?)?.trim().isNotEmpty == true
+        ? order['customerName']
+        : customers
+                  .where((row) => row['id'] == order['customerId'])
+                  .firstOrNull?['name'] ??
+              'Khách lẻ',
+  };
+  void _checkHeldAllocations(Json order) {
+    final needed = <Json, int>{};
+    for (final line in order['lines']) {
+      final p = product(line['productId']);
+      var allocated = 0;
+      for (final allocation in line['allocations']) {
+        final lot = p.lots.singleWhere((l) => l['id'] == allocation['lot']);
+        final quantity = allocation['area'];
+        if (quantity is! int || quantity <= 0) {
+          throw StateError('Số lượng giữ theo lô không hợp lệ.');
+        }
+        allocated += quantity;
+        final total = (needed[lot] ?? 0) + quantity;
+        if (total > (lot['reserved'] as int) || total > (lot['area'] as int)) {
+          throw StateError('Lô giữ hàng không đủ, cần đối chiếu chứng từ.');
+        }
+        needed[lot] = total;
+      }
+      if (allocated <= 0 || allocated != line['area']) {
+        throw StateError('Phân bổ lô không khớp số lượng giữ.');
+      }
+    }
+  }
+
   void cancelHeld(
     String id,
     String reason,
@@ -1291,7 +1410,7 @@ class ShopData {
     if (o['status'] != 'Giữ hàng' || reason.trim().isEmpty) {
       throw StateError('Chỉ hủy đơn giữ và phải ghi lý do.');
     }
-    final deposit = collected(o);
+    final deposit = netCollected(o);
     if (deposit > 0) {
       actor.requireAdmin();
       if (!depositRefunded || refundMethod.trim().isEmpty) {
@@ -1301,16 +1420,8 @@ class ShopData {
         );
       }
     }
-    _checkBookChange(o['customerId'], -(o['total'] as int), -collected(o));
-    for (final line in o['lines']) {
-      for (final allocation in line['allocations']) {
-        final lot = product(line['productId']).lots
-            .firstWhere((l) => l['id'] == allocation['lot']);
-        if ((lot['reserved'] as int) < (allocation['area'] as int)) {
-          throw StateError('Lượng giữ không khớp, cần kiểm tra trước khi hủy.');
-        }
-      }
-    }
+    _checkBookChange(o['customerId'], -(o['total'] as int), -settledAmount(o));
+    _checkHeldAllocations(o);
     for (final line in o['lines']) {
       final p = product(line['productId']);
       for (final allocation in line['allocations']) {
@@ -1328,7 +1439,7 @@ class ShopData {
       });
     }
     o['status'] = 'Đã hủy';
-    o['refund'] = deposit;
+    o['refund'] = collected(o);
     if (deposit > 0) {
       o['refundMethod'] = refundMethod.trim();
       o['refundConfirmedBy'] = actor.id;
@@ -1341,7 +1452,10 @@ class ShopData {
       actor,
       'Hủy giữ và hoàn cọc',
       id,
-      'Đã ghi hoàn ${o['refund']} đ. ${reason.trim()}',
+      'Đã ghi hoàn thêm $deposit đ. ${reason.trim()}',
+      refundVoucher: deposit > 0
+          ? _refundVoucher(o, deposit, refundMethod.trim())
+          : null,
     );
   }
 
@@ -1370,15 +1484,19 @@ class ShopData {
         reason.trim().isEmpty) {
       throw ArgumentError('Lần thu đã hủy hoặc thiếu số tiền / lý do hợp lệ.');
     }
-    final available =
-        (o['total'] as int) - collected(o) + (old['amount'] as int);
-    if (replacementAmount > available) {
+    final nextNet =
+        netCollected(o) - (old['amount'] as int) + replacementAmount;
+    if (nextNet < 0) {
+      throw ArgumentError('Tiền thu sau điều chỉnh thấp hơn tiền đã hoàn.');
+    }
+    final total = o['total'] as int;
+    if (nextNet > max(total, netCollected(o))) {
       throw ArgumentError('Sửa tiền thu làm vượt tổng đơn.');
     }
     _checkBookChange(
       o['customerId'],
       0,
-      replacementAmount - (old['amount'] as int),
+      min(nextNet, total) - settledAmount(o),
     );
     old['voided'] = true;
     old['correctionId'] = correctionId;
@@ -1420,18 +1538,7 @@ class ShopData {
     if (o['status'] != 'Giữ hàng') {
       throw StateError('Đơn không ở trạng thái giữ hàng.');
     }
-    for (final line in o['lines']) {
-      final p = product(line['productId']);
-      for (final allocation in line['allocations']) {
-        final lot = p.lots.firstWhere((l) => l['id'] == allocation['lot']);
-        if ((lot['reserved'] as int) < (allocation['area'] as int) ||
-            (lot['area'] as int) < (allocation['area'] as int)) {
-          throw StateError(
-            'Lô giữ hàng không đủ tồn, cần đối chiếu trước khi xuất.',
-          );
-        }
-      }
-    }
+    _checkHeldAllocations(o);
     for (final line in o['lines']) {
       final p = product(line['productId']);
       for (final allocation in line['allocations']) {
@@ -1470,7 +1577,7 @@ class ShopData {
           sold.fold<int>(0, (s, o) => s + (o['total'] as int)) +
           (customer?['receivableAdjustment'] as int? ?? 0),
       received:
-          sold.fold<int>(0, (s, o) => s + collected(o)) +
+          sold.fold<int>(0, (s, o) => s + settledAmount(o)) +
           (customer?['receivedAdjustment'] as int? ?? 0),
     );
   }
@@ -1483,7 +1590,7 @@ class ShopData {
   /// The order balance and the adjusted customer book both bound a receipt.
   int collectible(Json order) {
     if (['Đã hủy', 'Đã trả hàng'].contains(order['status'])) return 0;
-    final due = (order['total'] as int) - collected(order);
+    final due = balanceDue(order);
     final customerId = order['customerId'] as String;
     return max(0, customerId.isEmpty ? due : min(due, debt(customerId)));
   }
@@ -1578,22 +1685,27 @@ class ShopData {
     String orderId,
     int amount,
     String paymentId,
-    Actor actor,
-  ) {
+    Actor actor, {
+    String? paymentMethod,
+  }) {
     actor.requireAccess();
+    if (paymentMethod != null && !['cash', 'bank'].contains(paymentMethod)) {
+      throw ArgumentError('Phương thức thanh toán không hợp lệ.');
+    }
     final o = orders.firstWhere((o) => o['id'] == orderId);
     if (['Đã hủy', 'Đã trả hàng'].contains(o['status'])) {
       throw StateError('Không thu thêm tiền cho đơn đã hủy hoặc trả hàng.');
     }
     final payments = o['payments'] as List;
     if (payments.any((p) => p['id'] == paymentId)) return;
-    if (amount <= 0 || amount > (o['total'] as int) - collected(o)) {
+    if (amount <= 0 || amount > balanceDue(o)) {
       throw ArgumentError('Tiền thu phải dương và không vượt số còn nợ.');
     }
     _checkBookChange(o['customerId'], 0, amount);
     payments.add({
       'id': paymentId,
       'amount': amount,
+      'method': ?paymentMethod,
       'actor': actor.id,
       'at': DateTime.now().toUtc().toIso8601String(),
     });

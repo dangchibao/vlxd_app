@@ -32,8 +32,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final compactChip = find.widgetWithText(FilterChip, 'Danh sách gọn');
-    if (!tester.widget<FilterChip>(compactChip).selected) {
+    final compactChip = find.byTooltip('Danh sách gọn');
+    if (compactChip.evaluate().isNotEmpty) {
       await tester.tap(compactChip);
       await tester.pumpAndSettle();
     }

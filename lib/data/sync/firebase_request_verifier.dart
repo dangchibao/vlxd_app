@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../firestore_repository.dart';
 import 'request_verification_logic.dart';
 import 'offline_book_operation.dart';
 
@@ -21,9 +22,12 @@ class FirebaseRequestVerifier {
 
   Future<RequestVerification> verifyBook(OfflineBookOperation command) async {
     try {
-      final doc = await firestore
-          .doc('stores/$storeId/audit/${command.markerId}')
-          .get(const GetOptions(source: Source.server));
+      final doc = await FirestoreRepository.readServerSnapshot(
+        firestore
+            .doc('stores/$storeId/audit/${command.markerId}')
+            .get(const GetOptions(source: Source.server)),
+        (snapshot) => snapshot.metadata,
+      );
       if (!doc.exists) {
         return const RequestVerification(
           status: RequestVerificationStatus.notFound,
@@ -61,10 +65,13 @@ class FirebaseRequestVerifier {
       final store = firestore.collection('stores').doc(storeId);
 
       // Luôn đọc từ máy chủ, không dùng dữ liệu cache.
-      final requestSnapshot = await store
-          .collection('requests')
-          .doc(requestId)
-          .get(const GetOptions(source: Source.server));
+      final requestSnapshot = await FirestoreRepository.readServerSnapshot(
+        store
+            .collection('requests')
+            .doc(requestId)
+            .get(const GetOptions(source: Source.server)),
+        (snapshot) => snapshot.metadata,
+      );
 
       // Máy chủ xác nhận chưa có request.
       if (!requestSnapshot.exists) {
@@ -90,10 +97,13 @@ class FirebaseRequestVerifier {
       final orderId = requestValue['orderId'] as String;
 
       // Kiểm tra hóa đơn tương ứng trực tiếp trên máy chủ.
-      final orderSnapshot = await store
-          .collection('orders')
-          .doc(orderId)
-          .get(const GetOptions(source: Source.server));
+      final orderSnapshot = await FirestoreRepository.readServerSnapshot(
+        store
+            .collection('orders')
+            .doc(orderId)
+            .get(const GetOptions(source: Source.server)),
+        (snapshot) => snapshot.metadata,
+      );
 
       if (!orderSnapshot.exists) {
         return const RequestVerification(

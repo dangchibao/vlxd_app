@@ -8,7 +8,7 @@ class StoreProfile {
   static const stores = [haiSoc, bayHai];
   static StoreProfile current = bayHai;
   static Future<void> Function()? chooseAnother;
-  String get location => id == bayHai.id ? 'Gò Dầu • Tây Ninh' : '';
+  String get location => 'Gò Dầu • Tây Ninh';
   String get address => id == bayHai.id
       ? 'Ấp Bàu Vừng, Xã Phước Trạch, Huyện Gò Dầu, Tỉnh Tây Ninh'
       : '';

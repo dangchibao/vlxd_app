@@ -1,0 +1,254 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { seedStores, demoAdapter } from '../demo.mjs';
+import { LocalState, hash, emptyData, verifyBackup } from '../state.mjs';
+import { Operations } from '../operations.mjs';
+import { COPY_FIELDS } from '../core.mjs';
+import { createAdminServer } from '../server.mjs';
+import { once } from 'node:events';
+
+const actor = { uid: 'sandbox-admin', authTime: Math.floor(Date.now()/1000) };
+const command = (type, id, args = {}) => ({type, id, args, reason: 'Kiểm thử có đối chiếu'});
+function fixture(stores = seedStores(), options = {}) {
+  const backend = new LocalState(stores, options), ops = new Operations(backend);
+  const preview = (type, id, args, store = 'bay-hai') => ops.preview({store, commands:[command(type,id,args)]},actor);
+  const apply = async (type,id,args,store) => { const plan = await preview(type,id,args,store); return {plan,receipt:await ops.apply(plan.id,plan.digest,actor)}; };
+  const data = async (store = 'bay-hai') => (await backend.snapshots([store]))[store].data;
+  return {backend,ops,preview,apply,data};
+}
+test('catalogue edit, archive/restore, purge/undo: immutable beforeimages and isolated stores', async () => {
+  const f=fixture(), original=await f.data();
+  const edited=await f.apply('product.save','DEMO-GACH-1',{price:222000,note:'Ghi chú mới'});
+  assert.equal((await f.data()).products[0].price,222000);
+  assert.deepEqual((await f.data()).orders,original.orders);
+  assert.equal((await f.data('hai-soc')).products[0].price,110000);
+  const undo=await f.ops.undo(edited.plan.id,actor,'Hoàn tác kiểm thử'); await f.ops.apply(undo.id,undo.digest,actor);
+  assert.equal((await f.data()).products[0].price,100000);
+  await f.apply('product.archive','DEMO-GACH-1'); assert.equal((await f.data()).products[0].active,false);
+  await f.apply('product.restore','DEMO-GACH-1'); assert.equal((await f.data()).products[0].active,true);
+  await assert.rejects(f.preview('product.purge','DEMO-GACH-1'),/lịch sử|lô/);
+  const purged=await f.apply('product.purge','DEMO-GACH-2'); assert.equal((await f.data()).products.length,1);
+  const restore=await f.ops.undo(purged.plan.id,actor,'Khôi phục hàng chưa dùng'); await f.ops.apply(restore.id,restore.digest,actor);
+  assert.equal((await f.data()).products.length,2);
+  const operations=await f.backend.list('operations');
+  for (let i=0;i<operations.length-1;i++) assert.equal(operations[i].previousHash,operations[i+1].recordHash);
+});
+test('stale preview, different actor, digest tamper, lost ACK and two concurrent commits', async () => {
+  const f=fixture(), a=await f.preview('product.save','DEMO-GACH-1',{price:125000}), b=await f.preview('product.save','DEMO-GACH-1',{price:130000});
+  await assert.rejects(f.ops.apply(a.id,a.digest,{uid:'another'}),/khớp/);
+  await assert.rejects(f.ops.apply(a.id,'tamper',actor),/khớp/);
+  const results=await Promise.allSettled([f.ops.apply(a.id,a.digest,actor),f.ops.apply(b.id,b.digest,actor)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal((await f.backend.list('operations')).length,1);
+  const successful=results[0].status==='fulfilled'?a:b;
+  assert.deepEqual(await f.ops.apply(successful.id,successful.digest,actor),results.find(r=>r.status==='fulfilled').value);
+  const staleUndo=await f.ops.undo(successful.id,actor,'Hoàn tác đối chiếu');
+  await f.apply('customer.save','DEMO-KH-1',{name:'Khách mới'});
+  await assert.rejects(f.ops.apply(staleUndo.id,staleUndo.digest,actor),error=>error.status===409);
+});
+test('durable local state: restart, crash rollback and corrupted-file refusal', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'vlxd-admin-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'demo.json'), f=fixture(seedStores(),{file}); await f.backend.initialize();
+  const plan=await f.preview('product.save','DEMO-GACH-1',{price:123000});
+  f.backend.beforePersist=()=>{throw Error('simulated power failure');};
+  await assert.rejects(f.ops.apply(plan.id,plan.digest,actor),/power failure/); assert.equal((await f.data()).products[0].price,100000);
+  const restarted=fixture(seedStores(),{file});await restarted.backend.initialize(); await restarted.ops.apply(plan.id,plan.digest,actor);
+  const restartedAgain=fixture(seedStores(),{file});await restartedAgain.backend.initialize();
+  assert.equal((await restartedAgain.data()).products[0].price,123000);
+  assert.equal((await restartedAgain.ops.apply(plan.id,plan.digest,actor)).id,plan.id);
+  const encoded=JSON.parse(await readFile(file));encoded.value.stores['bay-hai'].data.products[0].price=1;await writeFile(file,JSON.stringify(encoded));
+  await assert.rejects(fixture(seedStores(),{file}).backend.initialize(),/không hợp lệ/);
+});
+test('lot correction preserves invoice cost snapshots, undo emits compensating moves; receive undo', async () => {
+  const f=fixture(), original=await f.data();
+  const {plan}=await f.apply('lot.correct','DEMO-GACH-1',{lotId:'LOT-DEMO-GACH-1',area:730000,cost:99000});
+  assert.deepEqual((await f.data()).orders,original.orders); assert.equal((await f.data()).stockMoves.length,1);
+  const undo=await f.ops.undo(plan.id,actor,'Hoàn tác tồn kiểm thử');await f.ops.apply(undo.id,undo.digest,actor);
+  assert.equal((await f.data()).products[0].lots[0].area,720000);assert.equal((await f.data()).stockMoves.length,2);
+  const received=await f.apply('stock.receive','DEMO-GACH-1',{area:10000,cost:90000,date:'2026-01-01T00:00:00Z',lotId:'NEW-LOT'});
+  const receiveUndo=await f.ops.undo(received.plan.id,actor,'Hoàn tác nhập kiểm thử'); await f.ops.apply(receiveUndo.id,receiveUndo.digest,actor);
+  const cancelledLot=(await f.data()).products[0].lots.find(lot=>lot.id==='NEW-LOT');
+  assert.equal(cancelledLot.area,0);assert.equal(cancelledLot.hiddenFromInventory,true);
+  assert((await f.data()).stockMoves.some(row=>row.lot==='NEW-LOT'&&row.area===-10000&&row.receiptId));
+  const signed=await f.apply('lot.correct','DEMO-GACH-1',{lotId:'LOT-DEMO-GACH-1',area:-1});
+  assert.equal((await f.data()).products[0].lots[0].area,-1);assert.deepEqual((await f.data()).orders,original.orders);assert(signed.plan.changes.some(row=>row.collection==='stockMoves'&&row.after.area<0));
+});
+test('invoice replacement transfers paid amount, reverses stock, records snapshots and undo', async () => {
+  const f=fixture(), original=await f.data();
+  const {plan}=await f.apply('order.replace','DEMO-DH-1',{lines:[{productId:'DEMO-GACH-1',area:30000,basePrice:100000,saleUnit:'m²',saleQuantity:'3'}],ship:50000});
+  const next=await f.data(), replacement=next.orders.find(row=>row.id===plan.result[0].replacementId);
+  assert.equal(replacement.total,350000);assert.equal(replacement.payments[0].amount,100000);assert.equal(replacement.customerName,'KHÁCH HÀNG DEMO');
+  assert.equal(next.products[0].lots[0].area,718800);assert.equal(plan.afterBooks['DEMO-KH-1'].receivable,350000);
+  assert.equal(next.requests.length,2);assert.equal(next.orders.find(row=>row.id==='DEMO-DH-1').refund,100000);
+  const undo=await f.ops.undo(plan.id,actor,'Hoàn tác thay thế kiểm thử');await f.ops.apply(undo.id,undo.digest,actor);
+  const restored=await f.data();assert.equal(restored.products[0].lots[0].area,720000);assert.deepEqual(restored.orders.find(row=>row.id==='DEMO-DH-1'),original.orders[0]);
+  assert(restored.stockMoves.some(row=>row.type==='Bù trừ hoàn tác: nhập lại'&&row.area===30000));
+  assert(restored.stockMoves.some(row=>row.type==='Bù trừ hoàn tác: xuất lại'&&row.area===-28800));
+  assert.equal((await f.ops.overview('bay-hai',actor)).financials.debt,238000);
+  await assert.rejects(f.preview('order.replace','DEMO-DH-1',{lines:[{productId:'DEMO-GACH-1',area:1000,basePrice:100000}],ship:0}),/thu|tiền|paid/i);
+});
+test('payment corrections retain voided history, debt adjustment and their undo', async () => {
+  const f=fixture(), {plan}=await f.apply('payment.correct','DEMO-DH-1',{paymentId:'DEMO-TT-1',amount:150000});
+  let order=(await f.data()).orders[0];assert.equal(order.payments[0].voided,true);assert.equal(order.payments.at(-1).amount,150000);
+  const undo=await f.ops.undo(plan.id,actor,'Hoàn tác phiếu thu sai');await f.ops.apply(undo.id,undo.digest,actor);
+  order=(await f.data()).orders[0];assert.equal(order.payments.filter(row=>!row.voided).reduce((sum,p)=>sum+p.amount,0),100000);
+  const adjusted=await f.apply('debt.adjust','DEMO-KH-1',{receivable:400000,received:100000});
+  assert.equal(adjusted.plan.afterBooks['DEMO-KH-1'].receivable,400000);
+  const revert=await f.ops.undo(adjusted.plan.id,actor,'Hoàn tác sổ nợ kiểm thử');await f.ops.apply(revert.id,revert.digest,actor);
+  assert.equal((await f.ops.overview('bay-hai',actor)).financials.debt,238000);
+  await assert.rejects(f.preview('payment.receive','DEMO-DH-1',{amount:999999}),/vượt/);
+  const extra=await f.preview('payment.receive','DEMO-DH-1',{amount:250000,retainOverpayment:true});
+  assert.equal(extra.result[0].retainedOverpayment,12000);
+  assert.equal(extra.afterBooks['DEMO-KH-1'].received,338000);
+  const voided=await f.apply('payment.correct','DEMO-DH-1',{paymentId:(await f.data()).orders[0].payments.find(row=>!row.voided).id,amount:0});
+  const undoVoid=await f.ops.undo(voided.plan.id,actor,'Phục hồi phiếu thu bị void sai');await f.ops.apply(undoVoid.id,undoVoid.digest,actor);
+  assert.equal((await f.ops.overview('bay-hai',actor)).financials.collected,100000);
+});
+test('verified backup, import, restore empty store, reject tamper and stale restore', async () => {
+  const f=fixture(), backup=await f.ops.backup(['bay-hai','hai-soc'],actor);verifyBackup(backup);
+  const tamper=structuredClone(backup);tamper.stores['bay-hai'].data.orders[0].total=0;
+  await assert.rejects(f.ops.importBackup(tamper,actor),/Checksum/);
+  const restored=fixture({'bay-hai':{meta:{revision:0,generation:'EMPTY'},data:emptyData()},'hai-soc':seedStores()['hai-soc']});
+  const imported=await restored.ops.importBackup(backup,actor), plan=await restored.ops.restore({backupId:imported.id,store:'bay-hai',reason:'Phục hồi sandbox trống'},actor);
+  await restored.ops.apply(plan.id,plan.digest,actor);assert.deepEqual((await restored.data()).products,backup.stores['bay-hai'].data.products);
+  const selective=fixture({'bay-hai':{meta:{revision:0,generation:'EMPTY'},data:emptyData()},'hai-soc':seedStores()['hai-soc']});
+  const selectedBackup=await selective.ops.importBackup(backup,actor),selectedPlan=await selective.ops.restore({backupId:selectedBackup.id,store:'bay-hai',collection:'products',ids:['DEMO-GACH-2'],reason:'Phục hồi một mã thử'},actor);
+  await selective.ops.apply(selectedPlan.id,selectedPlan.digest,actor);assert.equal((await selective.data()).products.length,1);assert.equal((await selective.data()).orders.length,0);
+  await f.apply('product.save','DEMO-GACH-1',{price:123000});
+  await assert.rejects(f.ops.restore({backupId:backup.id,store:'bay-hai',reason:'Không đè giao dịch mới'},actor),/giao dịch/);
+});
+test('copy job both directions, chunk checkpoint, restart and duplicate ACK preserve destination lots', async () => {
+  const f=fixture(), job=await f.ops.createCopyJob({source:'bay-hai',target:'hai-soc',ids:['DEMO-GACH-1','DEMO-GACH-2'],fields:[...COPY_FIELDS],strategy:'update',chunkSize:1,reason:'Sao chép danh mục kiểm thử'},actor);
+  const first=await f.ops.stepCopy(job.id,0,actor);assert.equal(first.job.cursor,1);assert.equal((await f.data('hai-soc')).products[0].lots[0].area,144000);
+  assert.equal((await f.ops.stepCopy(job.id,0,actor)).operation.id,first.operation.id);
+  const second=await new Operations(f.backend).stepCopy(job.id,1,actor);assert.equal(second.job.status,'done');assert.equal((await f.data('hai-soc')).products[1].lots.length,0);
+  const back=await f.ops.createCopyJob({source:'hai-soc',target:'bay-hai',ids:['DEMO-GACH-2'],fields:['price'],strategy:'skip',reason:'Sao chép chiều ngược'},actor);
+  assert.equal((await f.ops.stepCopy(back.id,0,actor)).job.status,'done');
+});
+test('Data Doctor repairs reservation mismatch only with evidence; JSON cannot patch money raw', async () => {
+  const stores=seedStores();stores['bay-hai'].data.products[0].lots[0].reserved=5000;const f=fixture(stores);
+  assert((await f.ops.doctor('bay-hai',actor)).issues.some(issue=>issue.collection==='domain'));
+  await f.apply('doctor.reservations','bay-hai');assert.equal((await f.data()).products[0].lots[0].reserved,0);
+  await assert.rejects(f.preview('json.patch','DEMO-DH-1',{collection:'orders',patch:{total:1}}),/không được/);
+  await assert.rejects(f.preview('internal.restoreRow','DEMO-DH-1',{}),/không được phép/);
+});
+test('domain serialization preserves unknown legacy fields and missing optional fields', async () => {
+  const stores=seedStores();stores['bay-hai'].data.products[0].legacyLabel='Không được mất';stores['bay-hai'].data.products[0].lots[0].externalReceipt='GRN-001';
+  stores['bay-hai'].data.products[1].legacyLabel='Giữ cả khi khôi phục sau purge';
+  const untouched=structuredClone(stores['bay-hai'].data.products[1]);const f=fixture(stores);
+  const {plan}=await f.apply('product.save','DEMO-GACH-1',{price:140000});
+  assert.equal((await f.data()).products[0].legacyLabel,'Không được mất');assert.equal((await f.data()).products[0].lots[0].externalReceipt,'GRN-001');
+  assert.deepEqual((await f.data()).products[1],untouched);assert(!plan.changes.some(change=>change.collection==='products'&&change.id==='DEMO-GACH-2'));
+  const purged=await f.apply('product.purge','DEMO-GACH-2'), undo=await f.ops.undo(purged.plan.id,actor,'Khôi phục đủ dữ liệu gốc');await f.ops.apply(undo.id,undo.digest,actor);
+  assert.deepEqual((await f.data()).products.find(row=>row.id==='DEMO-GACH-2'),untouched);
+});
+test('undo refuses unversioned row edits and malformed duplicate payment IDs', async () => {
+  const f=fixture(), {plan}=await f.apply('product.save','DEMO-GACH-1',{price:140000});
+  f.backend.state.stores['bay-hai'].data.products[0].price=150000;
+  await assert.rejects(f.ops.undo(plan.id,actor,'Không đè thay đổi bên ngoài'),error=>error.code==='UNDO_ROW_CONFLICT');
+  const stores=seedStores();stores['bay-hai'].data.orders[0].payments.push({...stores['bay-hai'].data.orders[0].payments[0]});
+  await assert.rejects(fixture(stores).preview('order.metadata','DEMO-DH-1',{note:'Đối chiếu'}),/Trùng ID khoản thu/);
+  const refund=seedStores();refund['bay-hai'].data.orders[0].refund=200000;
+  await assert.rejects(fixture(refund).preview('order.metadata','DEMO-DH-1',{note:'Đối chiếu'}),/Tiền hoàn vượt/);
+});
+test('unit correction uses actual lot quantities and never rewrites sold snapshots', async () => {
+  const f=fixture(), before=(await f.data()).orders;
+  const lots=structuredClone((await f.data()).products[0].lots);
+  await f.apply('product.save','DEMO-GACH-1',{ratio:20000});
+  assert.equal((await f.data()).products[0].ratio,20000);assert.deepEqual((await f.data()).products[0].lots,lots);assert.deepEqual((await f.data()).orders,before);
+  const stores=seedStores();stores['bay-hai'].data.orders=[];stores['bay-hai'].data.requests=[];
+  stores['bay-hai'].data.products[0].lots=[];
+  const clean=fixture(stores);
+  await clean.apply('stock.receive','DEMO-GACH-1',{area:720000,cost:90000,date:'2026-01-01T00:00:00Z',lotId:'LOT-DEMO-GACH-1'});
+  await clean.apply('product.correctUnit','DEMO-GACH-1',{unit:'viên',secondaryUnit:'',ratio:0,price:12000,lotQuantities:{'LOT-DEMO-GACH-1':500000}});
+  assert.equal((await clean.data()).products[0].unit,'viên');assert.equal((await clean.data()).products[0].lots[0].area,500000);
+  assert.deepEqual((await f.data()).orders,before);
+});
+test('held order release/undo, delivery lifecycle and payroll reject invalid amounts', async () => {
+  const stores=seedStores(), order=stores['bay-hai'].data.orders[0];order.status='Giữ hàng';order.payments=[];stores['bay-hai'].data.products[0].lots[0].reserved=28800;
+  stores['bay-hai'].data.payroll.push({id:'SALARY-1',salary:10000000,advance:0});const f=fixture(stores);
+  const cancelled=await f.apply('order.cancel','DEMO-DH-1',{cashReturned:false});assert.equal((await f.data()).products[0].lots[0].reserved,0);
+  const undo=await f.ops.undo(cancelled.plan.id,actor,'Hoàn tác đơn giữ kiểm thử');await f.ops.apply(undo.id,undo.digest,actor);assert.equal((await f.data()).products[0].lots[0].reserved,28800);
+  await f.apply('order.fulfil','DEMO-DH-1');assert.equal((await f.data()).products[0].lots[0].reserved,0);assert.equal((await f.data()).products[0].lots[0].area,691200);
+  await f.apply('delivery.save','DELIVERY-1',{orderId:'DEMO-DH-1',driver:'Tài xế demo',vehicle:'Xe demo',address:'Địa chỉ demo',fee:50000,cost:20000});
+  await f.apply('delivery.finish','DELIVERY-1');assert.equal((await f.data()).deliveries[0].status,'Đã xong');
+  const sold=structuredClone((await f.data()).orders);await f.apply('delivery.cancel','DELIVERY-1',{});assert.equal((await f.data()).deliveries[0].status,'Đã hủy');assert.deepEqual((await f.data()).orders,sold);
+  await f.apply('payroll.correct','SALARY-1',{salary:12000000,advance:1000000});assert.equal((await f.data()).payroll[0].salary,12000000);
+  await assert.rejects(f.preview('payroll.correct','SALARY-1',{salary:100,advance:200}),/không hợp lệ/);
+});
+test('multi-chunk rollback and preview-before-commit failure resume without duplicate changes', async () => {
+  const f=fixture(), original=(await f.data('hai-soc')).products;
+  const job=await f.ops.createCopyJob({source:'bay-hai',target:'hai-soc',ids:['DEMO-GACH-1','DEMO-GACH-2'],fields:[...COPY_FIELDS],strategy:'update',chunkSize:1,reason:'Copy kiểm thử rollback'},actor);
+  const commit=f.backend.commit.bind(f.backend);let fail=true;f.backend.commit=async(...args)=>{if(fail){fail=false;throw Error('crash after preview');}return commit(...args);};
+  await assert.rejects(f.ops.stepCopy(job.id,0,actor),/crash/);await f.ops.stepCopy(job.id,0,actor);await f.ops.stepCopy(job.id,1,actor);
+  assert.equal((await f.ops.rollbackCopy(job.id,actor,'Hoàn tác lần cuối',1)).job.status,'rollingback');
+  await assert.rejects(f.ops.stepCopy(job.id,2,actor),/trạng thái/);
+  assert.equal((await f.ops.rollbackCopy(job.id,actor,'Hoàn tác phần đầu',0)).job.status,'rolledback');
+  const products=(await f.data('hai-soc')).products;
+  assert.deepEqual(products.filter(row=>!row.deleted),original);
+  assert.equal(products.find(row=>row.id==='DEMO-GACH-2').active,false);
+});
+test('rollback lost ACK retries the exact chunk instead of rolling back another chunk', async () => {
+  const f=fixture(), job=await f.ops.createCopyJob({source:'bay-hai',target:'hai-soc',ids:['DEMO-GACH-1','DEMO-GACH-2'],fields:[...COPY_FIELDS],strategy:'update',chunkSize:1,reason:'Kiểm thử retry hoàn tác'},actor);
+  await f.ops.stepCopy(job.id,0,actor);const copied=await f.ops.stepCopy(job.id,1,actor);
+  await assert.rejects(f.ops.undo(copied.operation.id,actor,'Không bỏ qua checkpoint job'),error=>error.code==='JOB_UNDO_ROUTE');
+  const first=await f.ops.rollbackCopy(job.id,actor,'Hoàn tác đúng chunk cuối',1);
+  for (const index of [undefined,-1,'1']) await assert.rejects(f.ops.rollbackCopy(job.id,actor,'Thiếu chỉ số chunk',index),error=>error.code==='ROLLBACK_INDEX');
+  await assert.rejects(f.ops.rollbackCopy(job.id,{uid:'another-admin'},'Không dùng receipt người khác',1),error=>error.status===403);
+  const before=hash(await f.data('hai-soc')), count=(await f.backend.list('operations')).length;
+  const retry=await new Operations(f.backend).rollbackCopy(job.id,actor,'Hoàn tác đúng chunk cuối',1);
+  assert.equal(retry.operation.id,first.operation.id);assert.equal(retry.job.rollbackIndex,0);
+  assert.equal(hash(await f.data('hai-soc')),before);assert.equal((await f.backend.list('operations')).length,count);
+  const final=await f.ops.rollbackCopy(job.id,actor,'Hoàn tác chunk đầu',0);
+  assert.equal(final.job.status,'rolledback');
+  const lastRetry=await f.ops.rollbackCopy(job.id,actor,'Hoàn tác chunk đầu',0);
+  assert.equal(lastRetry.operation.id,final.operation.id);assert.equal(lastRetry.job.status,'rolledback');
+});
+
+test('concurrent rollback requests share one receipt; retry after saved-plan crash resumes the same chunk', async () => {
+  const f=fixture(), job=await f.ops.createCopyJob({source:'bay-hai',target:'hai-soc',ids:['DEMO-GACH-1','DEMO-GACH-2'],fields:[...COPY_FIELDS],strategy:'update',chunkSize:1,reason:'Kiểm thử hoàn tác đồng thời'},actor);
+  await f.ops.stepCopy(job.id,0,actor);await f.ops.stepCopy(job.id,1,actor);
+  await assert.rejects(f.ops.rollbackCopy(job.id,actor,'Không bỏ qua chunk cuối',0),error=>error.code==='JOB_CURSOR');
+  const count=(await f.backend.list('operations')).length;
+  const parallel=await Promise.allSettled([f.ops.rollbackCopy(job.id,actor,'Hoàn tác đồng thời',1),new Operations(f.backend).rollbackCopy(job.id,actor,'Hoàn tác đồng thời',1)]);
+  assert.equal(parallel.filter(row=>row.status==='fulfilled').length,2);
+  assert.equal(parallel[0].value.operation.id,parallel[1].value.operation.id);assert.equal((await f.backend.list('operations')).length,count+1);
+  const commit=f.backend.commit.bind(f.backend);let fail=true;f.backend.commit=async(...args)=>{if(fail){fail=false;throw Error('crash before rollback commit');}return commit(...args);};
+  await assert.rejects(f.ops.rollbackCopy(job.id,actor,'Hoàn tác chunk sau crash',0),/crash before/);
+  assert.equal((await f.backend.get('jobs',job.id)).rollbackIndex,0);
+  const resumed=await new Operations(f.backend).rollbackCopy(job.id,actor,'Hoàn tác chunk sau crash',0);assert.equal(resumed.job.status,'rolledback');
+});
+
+test('HTTP rollback requires the selected index and coalesces duplicate requests into one receipt', async t => {
+  const f=fixture(), job=await f.ops.createCopyJob({source:'bay-hai',target:'hai-soc',ids:['DEMO-GACH-1','DEMO-GACH-2'],fields:[...COPY_FIELDS],strategy:'update',chunkSize:1,reason:'Kiểm thử rollback qua HTTP'},actor);
+  await f.ops.stepCopy(job.id,0,actor);await f.ops.stepCopy(job.id,1,actor);
+  const adapter=demoAdapter({backend:f.backend});adapter.authenticate=async()=>actor;
+  const server=createAdminServer({adapter,demo:true});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base=`http://127.0.0.1:${server.address().port}`;
+  const post=body=>fetch(`${base}/api/admin/jobs/${job.id}/rollback`,{method:'POST',headers:{Authorization:'Bearer demo',Origin:base,'Content-Type':'application/json'},body:JSON.stringify({reason:'Hoàn tác đúng chunk HTTP',accepted:true,...body})});
+  assert.equal((await post({})).status,400);assert.equal((await post({index:0})).status,409);
+  const responses=await Promise.all([post({index:1}),post({index:1})]);assert(responses.every(response=>response.status===200));
+  const results=await Promise.all(responses.map(response=>response.json()));assert.equal(results[0].operation.id,results[1].operation.id);
+  const retry=await(await post({index:1})).json();assert.equal(retry.operation.id,results[0].operation.id);assert.equal(retry.job.rollbackIndex,0);
+  const final=await(await post({index:0})).json();assert.equal(final.job.status,'rolledback');
+  assert.equal((await(await post({index:0})).json()).operation.id,final.operation.id);
+});
+
+test('HTTP sandbox only, reauth, Origin, apply digest and physical-delete confirmation', async t => {
+  const f=fixture(), adapter=demoAdapter({backend:f.backend});let stale=false;
+  adapter.authenticate=async()=>({...actor,authTime:stale?1:Math.floor(Date.now()/1000)});
+  const server=createAdminServer({adapter,demo:true});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base=`http://127.0.0.1:${server.address().port}`;
+  const post=async(path,body,origin=base)=>fetch(base+'/api/'+path,{method:'POST',headers:{Authorization:'Bearer demo','Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)});
+  const body={store:'bay-hai',commands:[command('product.purge','DEMO-GACH-2')]};
+  stale=true;assert.equal((await post('admin/preview',body)).status,403);stale=false;
+  assert.equal((await post('admin/preview',body,'https://evil.example')).status,403);
+  const response=await post('admin/preview',body);assert.equal(response.status,200);const plan=await response.json();
+  assert.equal((await post(`admin/plans/${plan.id}/apply`,{confirm:'APPLY',digest:plan.digest})).status,400);
+  assert.equal((await post(`admin/plans/${plan.id}/apply`,{accepted:true,digest:plan.digest})).status,200);
+  const readonly=createAdminServer({adapter:demoAdapter()});readonly.listen(0,'127.0.0.1');await once(readonly,'listening');t.after(()=>new Promise(resolve=>readonly.close(resolve)));
+  assert.equal((await fetch(`http://127.0.0.1:${readonly.address().port}/api/admin/operations`,{headers:{Authorization:'Bearer demo'}})).status,403);
+});

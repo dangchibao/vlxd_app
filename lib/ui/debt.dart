@@ -9,7 +9,7 @@ class DebtPage extends StatefulWidget {
 class _DebtPageState extends State<DebtPage> {
   String query = '';
   String? selectedId;
-  bool salary = false;
+  var section = BusinessLedgerSection.receivables;
   int customerPage = 0;
 
   @override
@@ -19,9 +19,7 @@ class _DebtPageState extends State<DebtPage> {
         .where(
           (x) =>
               x['active'] != false &&
-              '${x['name']} ${x['phone']}'.toLowerCase().contains(
-                query.toLowerCase(),
-              ),
+              ShopData.normalizeProductText('${x['name']} ${x['phone']} ${x['id']} ${readableDocumentCode('KH', x['id'])}').contains(ShopData.normalizeProductText(query)),
         )
         .toList();
     customerPage = math.min(
@@ -37,10 +35,8 @@ class _DebtPageState extends State<DebtPage> {
     );
     return LayoutBuilder(
       builder: (context, box) {
-        final wide = box.maxWidth >= 1060;
-        final customerPanel = _customers(context, c, customers, selected);
-        final detail = _detail(context, c, selected);
-        final payroll = _payroll(context, c);
+        final wide = box.maxWidth >= 1060 && MediaQuery.textScalerOf(context).scale(14) <= 16;
+        final receivables = section == BusinessLedgerSection.receivables;
         return ListView(
           padding: EdgeInsets.all(box.maxWidth < 600 ? 12 : 18),
           children: [
@@ -54,37 +50,43 @@ class _DebtPageState extends State<DebtPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: titleText(
-                    'Công nợ và lương nhân viên',
+                    'Công nợ',
                     size: box.maxWidth < 600 ? 22 : 26,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            hint(
-              'Theo dõi khoản phải thu, lịch sử thanh toán và lương nhân viên.',
-            ),
-            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 ChoiceChip(
                   avatar: const Icon(Icons.person_outline, size: 18),
-                  label: const Text('Khách còn nợ'),
-                  selected: !salary,
-                  onSelected: (_) => setState(() => salary = false),
+                  label: const Text('Khách hàng'),
+                  selected: receivables,
+                  onSelected: (_) => setState(
+                    () => section = BusinessLedgerSection.receivables,
+                  ),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.local_shipping_outlined, size: 18),
+                  label: const Text('Nhà cung cấp'),
+                  selected: section == BusinessLedgerSection.supplier,
+                  onSelected: (_) =>
+                      setState(() => section = BusinessLedgerSection.supplier),
                 ),
                 ChoiceChip(
                   avatar: const Icon(Icons.groups_outlined, size: 18),
-                  label: const Text('Lương nhân viên'),
-                  selected: salary,
-                  onSelected: (_) => setState(() => salary = true),
+                  label: const Text('Nhân viên'),
+                  selected: section == BusinessLedgerSection.workforce,
+                  onSelected: (_) =>
+                      setState(() => section = BusinessLedgerSection.workforce),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            if (!salary)
+            if (receivables)
               LayoutBuilder(
                 builder: (context, metricsBox) {
                   final cols = metricsBox.maxWidth >= 650
@@ -110,8 +112,8 @@ class _DebtPageState extends State<DebtPage> {
                                 const Color(0xFFD28A16),
                               ),
                               _summary(
-                                'Khách còn nợ',
-                                '${c.data.customers.where((x) => c.data.debt(x['id']) > 0).length}',
+                                'Đơn quá hạn',
+                                '${BusinessLedger.overdue(c.data).length}',
                                 Icons.person_search_outlined,
                                 const Color(0xFF168366),
                               ),
@@ -129,22 +131,33 @@ class _DebtPageState extends State<DebtPage> {
                 },
               ),
             const SizedBox(height: 12),
-            if (salary)
-              payroll
-            else if (wide)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 6, child: customerPanel),
-                  const SizedBox(width: 16),
-                  Expanded(flex: 4, child: detail),
-                ],
-              )
-            else ...[
-              customerPanel,
+            if (receivables) ...[
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 6,
+                      child: _customers(context, c, customers, selected),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 4, child: _detail(context, c, selected)),
+                  ],
+                )
+              else ...[
+                _customers(context, c, customers, selected),
+                const SizedBox(height: 10),
+                _detail(context, c, selected),
+              ],
               const SizedBox(height: 10),
-              detail,
             ],
+            if (section == BusinessLedgerSection.workforce)
+              _payroll(context, c),
+            BusinessLedgerPanel(
+              key: ValueKey(section),
+              controller: c,
+              section: section,
+            ),
           ],
         );
       },
@@ -152,38 +165,7 @@ class _DebtPageState extends State<DebtPage> {
   }
 
   Widget _summary(String label, String value, IconData icon, Color color) =>
-      panel(
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: .09),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: color),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  hint(label),
-                  const SizedBox(height: 6),
-                  Text(
-                    value,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.all(10),
-      );
+      _uiMetric(label, value, icon, color);
 
   Widget _customers(
     BuildContext context,
@@ -222,6 +204,15 @@ class _DebtPageState extends State<DebtPage> {
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Thêm khách hàng'),
                   ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PurchaseHistoryPage(customerId: selected?['id'] as String?),
+                    ),
+                  ),
+                  icon: const Icon(Icons.history, size: 18),
+                  label: const Text('Lịch sử mua hàng'),
+                ),
                 IconButton(
                   tooltip: 'Cài đặt sổ công nợ',
                   onPressed: c.busy ? null : () => openDebtSettings(context),
@@ -238,7 +229,7 @@ class _DebtPageState extends State<DebtPage> {
             customerPage = 0;
           }),
           decoration: const InputDecoration(
-            hintText: 'Tìm tên khách hàng, số điện thoại…',
+            hintText: 'Tìm tên, mã khách, số điện thoại…',
             prefixIcon: Icon(Icons.search),
           ),
         ),
@@ -258,7 +249,7 @@ class _DebtPageState extends State<DebtPage> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: Text(
-                    '${customer['phone']} • Còn nợ: ${money(c.data.debt(customer['id']))}',
+                    '${readableDocumentCode('KH', customer['id'])} · ${customer['phone']} • Còn nợ: ${money(c.data.debt(customer['id']))}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -340,7 +331,7 @@ class _DebtPageState extends State<DebtPage> {
                             customer['name'],
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          hint(customer['phone']),
+                          hint('${readableDocumentCode('KH', customer['id'])} · ${customer['phone']}'),
                         ],
                       ),
                     ),
@@ -454,10 +445,7 @@ class _DebtPageState extends State<DebtPage> {
     final unpaid = orders.where((o) => c.data.collectible(o) > 0).toList();
     final orderBalance = orders
         .where((o) => !['Đã hủy', 'Đã trả hàng'].contains(o['status']))
-        .fold<int>(
-          0,
-          (balance, o) => balance + (o['total'] as int) - ShopData.collected(o),
-        );
+        .fold<int>(0, (balance, o) => balance + ShopData.balanceDue(o));
     final bookBalance = c.data.debt(customer['id']);
     final adjustments = c.data.audit
         .where(
@@ -679,7 +667,7 @@ class _DebtPageState extends State<DebtPage> {
                       title: Text('${o['id']} • ${o['status']}'),
                       subtitle: Text(
                         'Tổng ${money(o['total'])} • Phí giao hàng ${money(o['ship'] ?? 0)}\n'
-                        'Đã thu ${money(ShopData.collected(o))} • Còn theo đơn ${money(['Đã hủy', 'Đã trả hàng'].contains(o['status']) ? 0 : (o['total'] as int) - ShopData.collected(o))}',
+                        'Thu ròng ${money(ShopData.netCollected(o))} • Còn theo đơn ${money(ShopData.balanceDue(o))}',
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => showOrder(context, o),

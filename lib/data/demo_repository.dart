@@ -22,9 +22,13 @@ class DemoRepository implements ShopRepository {
   final SharedPreferencesAsync preferences;
   DemoRepository(this.preferences);
   static const key = 'bay_hai_demo_v1';
+  static const _storageKey = String.fromEnvironment(
+    'DEMO_STORAGE_KEY',
+    defaultValue: key,
+  );
   @override
   Future<ShopData> load() async {
-    final stored = await preferences.getString(key);
+    final stored = await preferences.getString(_storageKey);
     return stored == null
         ? ShopData.sample()
         : ShopData.fromJson(jsonDecode(stored));
@@ -32,5 +36,5 @@ class DemoRepository implements ShopRepository {
 
   @override
   Future<void> save(ShopData data) =>
-      preferences.setString(key, jsonEncode(data.toJson()));
+      preferences.setString(_storageKey, jsonEncode(data.toJson()));
 }

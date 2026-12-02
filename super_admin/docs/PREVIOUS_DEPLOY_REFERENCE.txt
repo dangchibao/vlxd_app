@@ -1,0 +1,40 @@
+HISTORICAL REFERENCE ONLY — NOT DEPLOYABLE FROM THIS CANDIDATE. RELEASE_READY=false.
+
+import {spawnSync} from 'node:child_process';
+import {dirname,join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {existsSync,readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+const cwd=dirname(fileURLToPath(import.meta.url)),project='vlxd-admin',base='https://vlxd-admin.pages.dev',account='161df693ed915db399ca606af5884fcd';
+const env={...process.env,WRANGLER_SEND_METRICS:'false',CLOUDFLARE_ACCOUNT_ID:account};
+// Never let an emulator or Cloudflare API token from another task alter the target.
+for(const k of ['FIRESTORE_EMULATOR_HOST','FIREBASE_AUTH_EMULATOR_HOST','GCLOUD_PROJECT','GOOGLE_CLOUD_PROJECT','FIREBASE_CONFIG','CLOUDFLARE_API_TOKEN','CLOUDFLARE_API_KEY','CLOUDFLARE_EMAIL'])delete env[k];
+function run(bin,args,timeout=180000,extra={}){const r=spawnSync(bin,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true,timeout});if(r.error)throw r.error;process.stdout.write(r.stdout??'');process.stderr.write(r.stderr??'');if(r.status!==0)throw Error('Command failed: '+bin+' ('+r.status+')');return r.stdout;}
+function wrangler(args){if(process.platform==='win32')return run(process.env.ComSpec||'cmd.exe',['/d','/s','/c',`npx.cmd --yes wrangler@4.168.0 ${args.join(' ')}`]);return run('npx',['--yes','wrangler@4.168.0',...args]);}
+function cli(){const candidates=[process.env.APPDATA&&join(process.env.APPDATA,'npm','node_modules','firebase-tools','lib','bin','firebase.js'),join(resolve(cwd,'..'),'node_modules','firebase-tools','lib','bin','firebase.js')].filter(Boolean);for(const p of candidates)if(existsSync(p))return p;if(process.platform!=='win32')return null;const r=spawnSync('where.exe',['firebase.cmd'],{encoding:'utf8',windowsHide:true});for(const p of (r.stdout??'').split(/\r?\n/).filter(Boolean)){const j=join(dirname(p.trim()),'node_modules','firebase-tools','lib','bin','firebase.js');if(existsSync(j))return j;}throw Error('Firebase CLI not found. Use the Firebase CLI installation that ran the previous Emulator test.');}
+const digest=p=>createHash('sha256').update(readFileSync(p,'utf8').replace(/\r\n/g,'\n')).digest('hex');
+async function request(path,options={}){return fetch(base+path,{...options,signal:AbortSignal.timeout(30000),redirect:'error',cache:'no-store'});}
+try{
+ if(Number(process.versions.node.split('.')[0])<22)throw Error('Node 22+ required');
+ const config=JSON.parse(readFileSync(join(cwd,'wrangler.jsonc'),'utf8'));assert.equal(config.name,project);assert(!('account_id'in config));assert.equal(config.vars.CATALOG_WRITE,'1');
+ run(process.execPath,['BUILD.mjs','--verify']);
+ run(process.execPath,['--test','worker.test.mjs','catalog.test.mjs','create-catalog.test.mjs','pwa.test.mjs']);
+ if(!process.argv.includes('--deploy')){console.log('LOCAL CHECK OK. No deployment.');process.exit(0);}
+ const root=resolve(cwd,'..');assert(existsSync(join(root,'firestore.rules')),'Extract directly inside D:\\app\\vlxd_app as instructed.');assert.equal(digest(join(root,'firestore.rules')),digest(join(cwd,'firestore.release-test.rules')),'Firestore Rules source changed. Do not deploy until reviewed.');
+ console.log('Checking actual VLXD rules with a separate local emulator; no production writes.');
+ const firebase=cli(),javaHome=process.platform==='win32'&&existsSync('D:/jdk21/bin/java.exe')?'D:/jdk21':env.JAVA_HOME;const extra={GCLOUD_PROJECT:'demo-vlxd-catalog-release',...(javaHome?{JAVA_HOME:javaHome,Path:`${join(javaHome,'bin')};${env.Path??env.PATH??''}`}:{})};
+ const args=['emulators:exec','--only','firestore,auth','--project','demo-vlxd-catalog-release','--config','firebase.release-test.json','node --test live-emulator.test.mjs'];
+ if(firebase)run(process.execPath,[firebase,...args],240000,extra);else run('firebase',args,240000,extra);
+ console.log('Deploying ONLY the existing Pages project vlxd-admin. No billing or Firebase Rules changes.');
+ // Confirm the existing canonical site is the known app, not a new/different target.
+ const old=await request('/api/config');assert.equal(old.status,200);const oldConfig=await old.json();assert.equal(oldConfig.project,'vlxd-bay-hai');assert.equal(oldConfig.demo,false);
+ wrangler(['pages','deploy','public','--project-name',project,'--branch','main','--commit-dirty=true']);
+ let configNew;for(let i=0;i<10;i++){try{const r=await request('/api/config');assert.equal(r.status,200);configNew=await r.json();assert.equal(configNew.project,'vlxd-bay-hai');assert.equal(configNew.release,'1.0-catalog-create-copy-pwa');assert.equal(configNew.liveCatalog,true);assert.equal(configNew.liveCreate,true);break;}catch(e){if(i===9)throw e;await new Promise(r=>setTimeout(r,2500));}}
+ const html=await request('/');assert.equal(html.status,200);assert.match(await html.text(),/manifest\.webmanifest/);assert.match(html.headers.get('content-security-policy')??'',/frame-ancestors 'none'/);
+ assert.equal((await request('/manifest.webmanifest')).status,200);assert.equal((await request('/sw.js')).status,200);assert.equal((await request('/api/stores/bay-hai/products')).status,401);
+ assert.equal((await request('/api/catalog/apply',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:'{}'})).status,401);
+ assert.equal((await request('/api/catalog/create-apply',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:'{}'})).status,401);
+ assert.equal((await request('/api/admin/preview',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:'{}'})).status,405);assert.equal((await request('/_worker.js')).status,404);
+ console.log('VLXD_CATALOG_CREATE_COPY_ONLINE_OK - create/copy routes published; anonymous checks passed. Other write functions remain disabled.');console.log(base+'/');
+}catch(e){console.error('STOP: '+e.message);console.error('If deployment already completed, check only vlxd-admin Pages deployments; rollback to previous deployment if needed. No production data was written by this script.');process.exitCode=1;}

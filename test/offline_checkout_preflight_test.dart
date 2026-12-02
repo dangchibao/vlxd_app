@@ -10,6 +10,7 @@ void main() {
     List<OfflineCheckoutLine>? lines,
     int paid = 100000,
     int ship = 0,
+    String? paymentMethod,
   }) => OfflineCheckoutCommand(
     requestId: requestId,
     actorId: actorId,
@@ -27,6 +28,7 @@ void main() {
         ],
     paid: paid,
     ship: ship,
+    paymentMethod: paymentMethod,
     hold: false,
     negativeReason: '',
     createdAt: DateTime.utc(2026, 11, 8),
@@ -98,6 +100,47 @@ void main() {
               note: '',
               quotedPrice: 100000,
               quotedRatio: -1,
+            ),
+          ],
+        ),
+      ),
+      isFalse,
+    );
+  });
+
+  test('rejects unsupported payment channels and out-of-range quantities', () {
+    expect(
+      OfflineCheckoutPreflight.isValid(make(paymentMethod: 'wire')),
+      isFalse,
+    );
+    expect(
+      OfflineCheckoutPreflight.isValid(
+        make(
+          lines: const [
+            OfflineCheckoutLine(
+              productId: 'p-1',
+              area: 10000000001,
+              note: '',
+              quotedPrice: 100000,
+              quotedRatio: 10000,
+            ),
+          ],
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      OfflineCheckoutPreflight.isValid(
+        make(
+          lines: const [
+            OfflineCheckoutLine(
+              productId: 'p-1',
+              area: 10000,
+              note: '',
+              saleUnit: 'm²',
+              saleQuantity: 'abc',
+              quotedPrice: 100000,
+              quotedRatio: 10000,
             ),
           ],
         ),

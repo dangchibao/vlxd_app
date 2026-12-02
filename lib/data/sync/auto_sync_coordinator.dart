@@ -17,7 +17,7 @@ import 'sync_runtime.dart';
 
 /// A conservative foreground-only synchronizer for checkout.v1.
 ///
-/// - May retry a confirmed-absent temporary failure, max 3 attempts.
+/// - May retry a confirmed-absent temporary failure, with bounded backoff while the app is open.
 /// - Never retries uncertain/permanent results or without server verification.
 /// - Never automatically approves an order flagged for negative stock.
 /// - Requires the same logged-in user AND loaded shop session as the creator.
@@ -37,6 +37,14 @@ class AutoSyncCoordinator {
   final SyncRuntime runtime;
 
   Timer? _timer;
+  final bool Function()? canSync;
+  final Map<String, DateTime> _retryAfter = {};
+  bool get _sessionReady => canSync?.call() ?? true;
+
+  static Duration retryDelay(int attempts) {
+    final step = attempts.clamp(1, 5).toInt();
+    return Duration(seconds: 5 * (1 << step));
+  }
   StreamSubscription<User?>? _authSubscription;
   bool _running = false;
   bool _stopped = false;
@@ -55,6 +63,7 @@ class AutoSyncCoordinator {
     required this.reconciler,
     required this.engine,
     required this.runtime,
+    this.canSync,
   });
 
   static bool canRetryTemporary({
@@ -67,7 +76,6 @@ class AutoSyncCoordinator {
   }) {
     return status == 'failed' &&
         attempts >= 1 &&
-        attempts < 3 &&
         (lastError?.startsWith('temporary:') ?? false) &&
         command.requestId == operationId &&
         command.actorId == actorId &&
@@ -86,9 +94,7 @@ class AutoSyncCoordinator {
     return status == 'pending' &&
         (attempts == 0 ||
             lastError == 'manual-retry-verified' ||
-            (attempts >= 1 &&
-                attempts < 3 &&
-                lastError == 'auto-retry-verified')) &&
+            (attempts >= 1 && lastError == 'auto-retry-verified')) &&
         command.requestId == operationId &&
         command.actorId == actorId &&
         OfflineCheckoutPreflight.isValid(command) &&
@@ -101,7 +107,7 @@ class AutoSyncCoordinator {
     _authSubscription = auth.authStateChanges().listen((_) {
       unawaited(checkNow());
     });
-    _timer = Timer.periodic(const Duration(seconds: 20), (_) {
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
       unawaited(checkNow());
     });
     unawaited(checkNow());
@@ -109,7 +115,7 @@ class AutoSyncCoordinator {
 
   Future<String> reviewAndRetry(String id) async {
     final uid = auth.currentUser?.uid;
-    if (uid == null || shop.actor?.id != uid) {
+    if (!_sessionReady || uid == null || shop.actor?.id != uid) {
       throw StateError('Phiên đồng bộ không hợp lệ.');
     }
     final row = await outbox.getById(id);
@@ -164,7 +170,7 @@ class AutoSyncCoordinator {
   }
 
   Future<void> checkNow() async {
-    if (_running || _stopped) return;
+    if (_running || _stopped || !_sessionReady) return;
     final user = auth.currentUser;
     if (user == null || !shop.isLive || shop.actor?.id != user.uid) return;
 
@@ -192,7 +198,7 @@ class AutoSyncCoordinator {
       // Bound a single sweep to avoid monopolizing the app.
       for (var count = 0; count < 20; count++) {
         final current = auth.currentUser;
-        if (_stopped ||
+        if (_stopped || !_sessionReady ||
             current == null ||
             current.uid != user.uid ||
             shop.actor?.id != user.uid) {
@@ -235,11 +241,15 @@ class AutoSyncCoordinator {
 
         // The dispatcher checks identity, price, permissions and server
         // requestId again within its own protected transaction path.
-        if (auth.currentUser?.uid != user.uid || shop.actor?.id != user.uid) {
+        if (_stopped || !_sessionReady || auth.currentUser?.uid != user.uid || shop.actor?.id != user.uid) {
           return;
         }
         final result = await engine.processNext(expectedId: next.id);
-        if (result != SyncAttemptResult.synced) return;
+        if (result != SyncAttemptResult.synced) {
+          _retryAfter[next.id] = DateTime.now().add(retryDelay(next.attempts + 1));
+          return;
+        }
+        _retryAfter.remove(next.id);
       }
     } catch (_) {
       // Never retry within this tick after a local/server error.
@@ -264,7 +274,7 @@ class AutoSyncCoordinator {
     for (final row in failed) {
       if (offlineOperationOwner(row) != actorId ||
           row.attempts < 1 ||
-          row.attempts >= 3) {
+          (_retryAfter[row.id]?.isAfter(DateTime.now()) ?? false)) {
         continue;
       }
       if (row.operationType == 'checkout.v1' &&
@@ -278,7 +288,7 @@ class AutoSyncCoordinator {
           )) {
         continue;
       }
-      if (auth.currentUser?.uid != actorId ||
+      if (_stopped || !_sessionReady || auth.currentUser?.uid != actorId ||
           shop.actor?.id != actorId ||
           !shop.isLive) {
         return;
@@ -289,10 +299,12 @@ class AutoSyncCoordinator {
         return;
       }
       if (verification.status != RequestVerificationStatus.notFound) return;
+      if (_stopped || !_sessionReady || auth.currentUser?.uid != actorId || shop.actor?.id != actorId) return;
       await outbox.requeueVerifiedTemporary(
         id: row.id,
         expectedAttempts: row.attempts,
         expectedError: row.lastError!,
+        maxAttempts: null,
       );
       return;
     }

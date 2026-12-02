@@ -34,17 +34,17 @@ void main() {
       const GetMaterialApp(home: Scaffold(body: ProductsPage())),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Bộ lọc nâng cao'), findsOneWidget);
-    expect(find.text('Danh sách gọn'), findsOneWidget);
-    expect(find.text('Lọc quy cách / kích thước thực tế'), findsNothing);
+    expect(find.byTooltip('Lọc hàng hóa'), findsOneWidget);
+    expect(find.byIcon(Icons.tune), findsOneWidget);
+    expect(find.text('Quy cách / kích thước'), findsNothing);
 
-    await tester.tap(find.text('Bộ lọc nâng cao'));
+    await tester.tap(find.byTooltip('Lọc hàng hóa'));
     await tester.pumpAndSettle();
-    expect(find.text('Lọc quy cách / kích thước thực tế'), findsOneWidget);
+    expect(find.text('Quy cách / kích thước'), findsOneWidget);
 
-    await tester.tap(find.text('Ẩn bộ lọc nâng cao'));
+    await tester.tap(find.byTooltip('Đóng bộ lọc'));
     await tester.pumpAndSettle();
-    expect(find.text('Lọc quy cách / kích thước thực tế'), findsNothing);
+    expect(find.text('Quy cách / kích thước'), findsNothing);
     expect(jsonEncode(shop.data.toJson()), before);
     expect(tester.takeException(), isNull);
   });

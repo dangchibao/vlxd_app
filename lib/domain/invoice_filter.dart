@@ -46,13 +46,13 @@ class InvoiceFilter {
     final total = order['total'] as int;
     if (minimum != null && total < minimum!) return false;
     if (maximum != null && total > maximum!) return false;
-    final paid = ShopData.collected(order);
+    final due = ShopData.balanceDue(order);
     return switch (payment) {
       InvoicePayment.all => true,
-      InvoicePayment.unpaid => paid == 0 && total > 0,
-      InvoicePayment.partial => paid > 0 && paid < total,
-      InvoicePayment.paid => paid >= total,
-      InvoicePayment.owing => paid < total,
+      InvoicePayment.unpaid => due > 0 && due == total,
+      InvoicePayment.partial => due > 0 && due < total,
+      InvoicePayment.paid => ShopData.hasOpenBalance(order) && due == 0,
+      InvoicePayment.owing => due > 0,
     };
   }
 }

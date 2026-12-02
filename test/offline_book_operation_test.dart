@@ -110,4 +110,41 @@ void main() {
     );
     expect((await outbox.getById('mine'))?.status, 'syncing');
   });
+
+  test(
+    'a pending receipt is reviewed if refund changed with gross cash unchanged',
+    () {
+      final data = ShopData.sample();
+      final order = data.checkout(
+        requestId: 'refund-sync',
+        lines: [CartLine(data.products.first.id, 14400)],
+        customerId: 'KH001',
+        paid: 100000,
+        ship: 0,
+        hold: false,
+        actor: actor,
+      );
+      OfflineBookOperation payment(String id, int refund) =>
+          OfflineBookOperation(
+            type: OfflineBookOperation.payment,
+            id: id,
+            actorId: actor.id,
+            target: order['id'],
+            amount: 25000,
+            expectedCollected: 100000,
+            expectedRefund: refund,
+          );
+      order['refund'] = 50000;
+      final before = data.debt('KH001');
+      expect(
+        () => payment('stale-refund', 0).apply(data, actor),
+        throwsStateError,
+      );
+      final reviewed = payment('reviewed-refund', 50000);
+      reviewed.apply(data, actor);
+      final restarted = data.copy();
+      reviewed.apply(restarted, actor);
+      expect(restarted.debt('KH001'), before - 25000);
+    },
+  );
 }

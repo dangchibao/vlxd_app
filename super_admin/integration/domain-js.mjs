@@ -1,0 +1,2 @@
+import {ApiError} from '../super_admin/core.mjs';
+export async function loadCalculator(){globalThis.self??=globalThis;await import('./generated/domain_web.js');if(typeof globalThis.vlxdDomainCommand!=='function')throw Error('Compiled domain is missing.');return async (data,commands,actor,operationId)=>{const value=JSON.parse(globalThis.vlxdDomainCommand(JSON.stringify({data,commands,actor,operationId})));if(!value.ok)throw new ApiError(422,'DOMAIN_REJECTED',value.message);return value;};}

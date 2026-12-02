@@ -1,7 +1,23 @@
 import 'package:flutter/services.dart';
 
+const _maxExactVnd = 9007199254740991;
+
+final _wholeVnd = RegExp(
+  r'^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)$',
+);
+
+/// Vietnamese whole đồng, optionally grouped by dots or spaces.
+int? parseWholeVnd(String input) {
+  final value = input.trim();
+  if (!_wholeVnd.hasMatch(value)) return null;
+  final amount = int.tryParse(value.replaceAll(RegExp(r'[^0-9]'), ''));
+  return amount != null && amount <= _maxExactVnd ? amount : null;
+}
+
 class MoneyInputFormatter extends TextInputFormatter {
-  const MoneyInputFormatter();
+  const MoneyInputFormatter({this.strict = false});
+
+  final bool strict;
 
   @override
   TextEditingValue formatEditUpdate(
@@ -33,6 +49,13 @@ class MoneyInputFormatter extends TextInputFormatter {
           );
         }
       }
+    }
+    // Preserve invalid input so the form can display an error and block save.
+    if (strict &&
+        input.trim().isNotEmpty &&
+        parseWholeVnd(input) == null &&
+        !_editsDigitsInGroupedValue(oldValue.text, input)) {
+      return newValue;
     }
     final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
 
@@ -81,4 +104,25 @@ class MoneyInputFormatter extends TextInputFormatter {
       ),
     );
   }
+}
+
+// During normal typing our existing spaces can temporarily be misplaced.
+bool _editsDigitsInGroupedValue(String oldText, String input) {
+  if (!oldText.contains(' ') || parseWholeVnd(oldText) == null) return false;
+  var start = 0;
+  while (start < oldText.length &&
+      start < input.length &&
+      oldText[start] == input[start]) {
+    start++;
+  }
+  var oldEnd = oldText.length;
+  var newEnd = input.length;
+  while (oldEnd > start &&
+      newEnd > start &&
+      oldText[oldEnd - 1] == input[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  return RegExp(r'^[0-9]*$').hasMatch(input.substring(start, newEnd)) &&
+      parseWholeVnd(input.replaceAll(' ', '')) != null;
 }

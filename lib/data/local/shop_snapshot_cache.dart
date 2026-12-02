@@ -26,11 +26,20 @@ class ShopSnapshotCache {
   Future<void> _save(String uid, String kind, Json value) async {
     await _initialize();
     await db.customStatement(
-      '''
+      r'''
       INSERT INTO offline_shop_cache(uid, kind, payload, saved_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(uid, kind) DO UPDATE SET
         payload = excluded.payload, saved_at = excluded.saved_at
+      WHERE excluded.kind != 'shop' OR
+        coalesce(json_extract(excluded.payload, '$.adminEpoch'), 0) >
+          coalesce(json_extract(offline_shop_cache.payload, '$.adminEpoch'), 0) OR
+        (
+          coalesce(json_extract(excluded.payload, '$.adminEpoch'), 0) =
+            coalesce(json_extract(offline_shop_cache.payload, '$.adminEpoch'), 0) AND
+          coalesce(json_extract(excluded.payload, '$._cacheRevision'), -1) >=
+            coalesce(json_extract(offline_shop_cache.payload, '$._cacheRevision'), -1)
+        )
     ''',
       [uid, kind, jsonEncode(value), DateTime.now().millisecondsSinceEpoch],
     );
@@ -51,8 +60,8 @@ class ShopSnapshotCache {
     return (data: jsonDecode(row.read<String>('payload')) as Json, at: at);
   }
 
-  Future<void> save(String uid, ShopData data) =>
-      _save(uid, 'shop', data.toJson());
+  Future<void> save(String uid, ShopData data, {int? revision}) =>
+      _save(uid, 'shop', {...data.toJson(), '_cacheRevision': ?revision});
 
   Future<({ShopData data, DateTime at})?> load(String uid) async {
     final row = await _read(uid, 'shop');

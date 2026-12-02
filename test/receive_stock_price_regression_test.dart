@@ -1,25 +1,68 @@
-import 'dart:io';
-
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:vlxd_app/controllers/shop_controller.dart';
+import 'package:vlxd_app/domain/shop.dart';
 import 'package:vlxd_app/domain/unit_rules.dart';
+import 'package:vlxd_app/ui/app.dart';
+
+import 'shop_test.dart' show MemoryRepository;
+import 'v91_initial_stock_test.dart' show input, tapVisible, type;
 
 void main() {
-  test('gia nhap kho khong duoc suy tu gia ban', () {
-    final source = File('lib/ui/operations.dart').readAsStringSync();
-    final start = source.indexOf('Future<void> receiveStock(');
-    final end = source.indexOf('Future<void> inspectStock(', start);
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final receipt = source.substring(start, end);
-
-    expect(receipt, isNot(contains('p.price')));
-    expect(receipt, isNot(contains('initialBaseCost')));
-    expect(receipt, isNot(contains("TextEditingController(text: '10')")));
-    expect(receipt, contains('final qty = TextEditingController();'));
-    expect(receipt, contains('final cost = TextEditingController();'));
-    expect(receipt, contains('cost.text.trim().isEmpty'));
-    expect(receipt, contains('Chưa nhập giá mua thực tế'));
-    expect(receipt, contains('Giá vốn dự kiến'));
+  testWidgets('Nhập kho yêu cầu giá mua thực tế dù hàng đã có giá bán', (
+    tester,
+  ) async {
+    Get.testMode = true;
+    addTearDown(() => Get.reset());
+    final shop = Get.put(ShopController(MemoryRepository(), ShopData.sample()))
+      ..enterDemo(Role.sales);
+    final item = shop.data.product('PR6060VD');
+    final before = shop.data.stockMoves.length;
+    expect(item.price, greaterThan(0));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => receiveStock(ctx, item),
+              child: const Text('Mở phiếu'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tapVisible(tester, find.text('Mở phiếu'));
+    final qty = 'Số lượng (${item.packUnit})';
+    final cost = 'Giá nhập (đ/${item.packUnit})';
+    expect(tester.widget<TextField>(input(qty)).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(input(cost)).controller!.text, isEmpty);
+    await type(tester, qty, '2');
+    await tapVisible(tester, find.text('Nhập hàng'));
+    expect(
+      find.textContaining('Chưa lưu. Vui lòng điền giá nhập'),
+      findsOneWidget,
+    );
+    expect(shop.data.stockMoves.length, before);
+    await type(tester, cost, '126000');
+    expect(find.textContaining('Giá nhập quy đổi'), findsOneWidget);
+    expect(find.text('Tổng tiền nhập: 252.000 đ'), findsOneWidget);
+    await tapVisible(tester, find.text('Theo ${item.unit}'));
+    expect(find.textContaining('Số lượng quy đổi'), findsNothing);
+    expect(find.textContaining('Giá nhập quy đổi'), findsNothing);
+    expect(find.text('Tổng tiền nhập: 252.000 đ'), findsOneWidget);
+    await tapVisible(tester, find.text('Theo ${item.secondaryUnit}'));
+    await tapVisible(tester, find.text('Nhập hàng'));
+    expect(shop.data.stockMoves.length, before + 1);
+    expect(
+      shop.data.stockMoves.first['cost'],
+      baseUnitCostFromInput(
+        enteredUnitCost: 126000,
+        packRatio: item.ratio,
+        byPack: item.isSecondaryUnit(item.packUnit),
+      ),
+    );
   });
 
   test('gia mua 126000/thung quy doi thanh 84000/m2', () {

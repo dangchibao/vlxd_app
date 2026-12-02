@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createUnifiedCloudWorker} from './worker.mjs';
+const origin='https://vlxd-admin.pages.dev';
+const env={FIREBASE_API_KEY:'AIza'+'a'.repeat(35), ADMIN_ACCOUNTS:JSON.stringify([{uid:'vTqMT6544MUVsymit010zVhkIo03',email:'admin@accounts.bayhai.invalid'},{uid:'DmO4EXiTUTVQMiBIN83FyDYkNK63',email:'dangchibao2001@gmail.com'}]), VLXD_ENABLE_WRITES:'1'};
+const worker=createUnifiedCloudWorker(async()=>{throw Error('Unexpected remote request');});
+test('candidate advertises persistent login, remains write locked',async()=>{const r=await worker.fetch(new Request(origin+'/api/config'),env);assert.equal(r.status,200);const c=await r.json();assert.equal(c.persistentLogin,true);assert.equal(c.trustedDevices,true);assert.equal(c.readOnly,true);assert.deepEqual(c.commands,{});});
+test('same origin logout clears session cookies without business write access',async()=>{const r=await worker.fetch(new Request(origin+'/api/session/end',{method:'POST',headers:{Origin:origin}}),env);assert.equal(r.status,200);const c=r.headers.get('set-cookie');assert.match(c,/__Host-vlxd-admin-session=;/);assert.match(c,/__Host-vlxd-admin-refresh=;/);assert.match(c,/Max-Age=0/);});
+test('cross origin session requests fail closed',async()=>{const r=await worker.fetch(new Request(origin+'/api/session/end',{method:'POST',headers:{Origin:'https://invalid.example'}}),env);assert.equal(r.status,403);});
+test('resume without cookie requires login',async()=>{const r=await worker.fetch(new Request(origin+'/api/session/resume',{headers:{'Sec-Fetch-Site':'same-origin'}}),env);assert.equal(r.status,401);});
+test('business writes remain locked',async()=>{const r=await worker.fetch(new Request(origin+'/api/admin/apply',{method:'POST',headers:{Origin:origin}}),env);assert.equal(r.status,503);});

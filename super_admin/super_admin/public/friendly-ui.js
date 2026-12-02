@@ -1,0 +1,46 @@
+// Presentation helpers only. No new write path or independent financial ledger.
+export const entityNames={products:'Hàng hóa',orders:'Hóa đơn',customers:'Khách hàng',deliveries:'Giao hàng',stockMoves:'Nhập xuất kho',payroll:'Lương',accounts:'Tài khoản',audit:'Nhật ký',requests:'Đồng bộ',notifications:'Thông báo'};
+export const fieldNames={code:'Mã hàng',name:'Tên',size:'Quy cách',unit:'Đơn vị',secondaryUnit:'Đơn vị phụ',ratio:'Hệ số quy đổi',price:'Giá bán',minimum:'Ngưỡng tồn',supplier:'Nhà cung cấp',note:'Ghi chú',active:'Hoạt động',deleted:'Đã xóa',archivedFromLists:'Đã ẩn',customerName:'Khách hàng',customerPhone:'Điện thoại',customerAddress:'Địa chỉ',phone:'Điện thoại',address:'Địa chỉ',status:'Trạng thái',at:'Ngày tạo',soldAt:'Ngày bán',date:'Ngày nhập',total:'Tổng đơn',subtotal:'Tiền hàng',ship:'Phí giao',discount:'Giảm giá',refund:'Hoàn tiền',amount:'Số tiền',salary:'Lương',advance:'Ứng lương',fee:'Phí giao',cost:'Giá vốn / chi phí',area:'Số lượng',initialArea:'Lượng nhập',reserved:'Đang giữ',driver:'Tài xế',vehicle:'Phương tiện',type:'Loại giao dịch',product:'Mã hàng',action:'Hoạt động',detail:'Nội dung',displayName:'Tên tài khoản',role:'Vai trò',lines:'Dòng hàng',lots:'Lô hàng',payments:'Khoản thu',images:'Hình ảnh',receivable:'Phải thu',received:'Đã thu',saleQuantity:'SL bán',saleUnit:'ĐVT bán',salePrice:'Đơn giá bán',lotNumber:'Số lô',mustChangePassword:'Cần đổi mật khẩu',voided:'Đã hủy khoản thu'};
+const currency=new Set(['price','minimumMoney','total','subtotal','ship','discount','refund','amount','salary','advance','fee','cost','receivable','received','basePrice']);
+const quantities=new Set(['ratio','minimum','area','initialArea','reserved']);
+const number=new Intl.NumberFormat('vi-VN',{maximumFractionDigits:4});
+export const formatValue=(key,value)=>{
+ if(value===undefined||value===null||value==='')return '—';
+ if(currency.has(key))return Number.isSafeInteger(value)?number.format(value)+' đ':'Chưa xác định';
+ if(quantities.has(key))return Number.isSafeInteger(value)?number.format(value/10000):'Chưa xác định';
+ if(key==='role')return ({owner:'Chủ cửa hàng',sales:'Nhân viên bán hàng',driver:'Tài xế',other:'Vai trò khác'})[value]??'Chưa xác định';
+ if(typeof value==='boolean')return value?'Có':'Không';
+ if(Array.isArray(value))return `${value.length} mục`;
+ if(typeof value==='object')return 'Xem chi tiết';
+ if(['date','at','soldAt'].includes(key)&&typeof value==='string'&&Number.isFinite(Date.parse(value)))return new Date(value).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
+ return String(value);
+};
+export function rowTitle(value={},fallback='Bản ghi') {return value.name||value.customerName||value.displayName||value.code||value.product||value.driver||value.action||fallback;}
+export function normalizeSearch(text){return String(text??'').normalize('NFD').replace(/\p{M}/gu,'').replace(/đ/gi,'d').toLocaleLowerCase('vi').trim();}
+export function matchesRow(row,query){const v=row.value??row;const hay=normalizeSearch([row.id,v.code,v.name,v.customerName,v.customerPhone,v.phone,v.address,v.customerAddress,v.product,v.displayName,v.orderId,v.driver,v.status,v.supplier].filter(x=>typeof x==='string').join(' '));return normalizeSearch(query).split(/\s+/).every(part=>hay.includes(part));}
+export function isRetired(v){return v.deleted===true||v.archivedFromLists===true||v.active===false;}
+// Bounded, explicit search. Each paged result must be from the same revision/generation.
+export async function scanRows(api,store,collection,{max=2000,alive=()=>true}={}){
+ const rows=[];let next=null,meta=null;const seen=new Set();
+ do{if(!alive())return null;const page=await api(`stores/${store}/${collection}?limit=${Math.min(100,max-rows.length)}${next?'&after='+encodeURIComponent(next):''}`);if(!alive())return null;
+ if(!Array.isArray(page.rows)||page.rows.length>Math.min(100,max-rows.length))throw Error('Trang dữ liệu không hợp lệ.');
+ if(meta&&(meta.revision!==page.meta?.revision||meta.generation!==page.meta?.generation))throw Error('Dữ liệu vừa thay đổi trong lúc tìm. Hãy tải lại.');
+ meta=page.meta;for(const row of page.rows){if(seen.has(row.id))throw Error('Dữ liệu bị lặp khi chuyển trang. Hãy tải lại.');seen.add(row.id);rows.push(row);}
+ if(page.next&&(!page.rows.length||page.next===next))throw Error('Không thể tiếp tục phân trang.');next=page.next;
+ }while(next&&rows.length<max);
+ return {rows,meta,truncated:!!next};
+}
+export function compareCatalog(left,right){const index=rows=>{const m=new Map();for(const row of rows){const code=row.value?.code;if(typeof code!=='string'||!code)continue;const a=m.get(code)??[];a.push(row);m.set(code,a);}return m;};const a=index(left),b=index(right),keys=[...new Set([...a.keys(),...b.keys()])].sort((x,y)=>x.localeCompare(y,'vi'));return keys.map(code=>{const x=a.get(code)??[],y=b.get(code)??[];const l=x[0],r=y[0];let status=x.length>1||y.length>1?'Trùng mã':!l?'Chỉ Hai Sóc':!r?'Chỉ Bảy Hải':['name','size','unit','secondaryUnit','ratio','price','active','deleted','archivedFromLists'].some(k=>(l.value[k]??null)!==(r.value[k]??null))?'Khác thông tin':'Giống thông tin chính';return {code,left:l,right:r,status};});}
+export function csvCell(value){let text=String(value??'');if(/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';}
+export function makeCsv(headers,rows){return '\uFEFF'+[headers,...rows].map(row=>row.map(csvCell).join(',')).join('\r\n');}
+export function bulkCommands(rows,field,value,reason){if(!['price','supplier','minimum'].includes(field)||!Array.isArray(rows)||!rows.length||rows.length>25||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Chọn từ 1–25 hàng hóa khác nhau và trường được phép.');if(rows.some(r=>isRetired(r.value)))throw Error('Không sửa hàng đã ngừng bán, ẩn hoặc xóa trong thao tác hàng loạt.');if(field==='price'&&(!Number.isSafeInteger(value)||value<1||value>1000000000)||field==='minimum'&&(!Number.isSafeInteger(value)||value<0)||field==='supplier'&&(typeof value!=='string'||value.length>500))throw Error('Giá trị nhập không hợp lệ.');return rows.map(row=>({type:'product.save',id:row.id,args:{[field]:value},reason}));}
+export function detailsFor(node,value,collection){const root=node('div',undefined,'human-detail');if(!value||typeof value!=='object'){root.append(node('p',formatValue('',value)));return root;}
+ const pairs=node('div',undefined,'friendly-facts');for(const [key,label] of Object.entries(fieldNames)){if(!Object.hasOwn(value,key)||Array.isArray(value[key])||typeof value[key]==='object'&&value[key]!==null)continue;const item=node('div');item.append(node('small',label),node('strong',formatValue(key,value[key])));pairs.append(item);}if(pairs.childElementCount)root.append(pairs);
+ const specs=[['lines','Dòng hàng',['name','saleQuantity','saleUnit','salePrice','area','unit','price','amount']],['lots','Từng lô hàng',['lotNumber','date','initialArea','area','reserved','cost']],['payments','Các khoản thu',['at','amount','voided']]];
+ for(const [key,title,fields] of specs){if(!Array.isArray(value[key])||!value[key].length)continue;const wrap=node('div',undefined,'table-wrap'),table=node('table'),thead=node('thead'),head=node('tr');head.append(node('th','#'));for(const f of fields)head.append(node('th',fieldNames[f]??f));thead.append(head);table.append(thead);const body=node('tbody');value[key].forEach((row,i)=>{const tr=node('tr');tr.append(node('td',i+1));for(const f of fields)tr.append(node('td',formatValue(f,row?.[f])));body.append(tr);});table.append(body);wrap.append(table);root.append(node('h4',title),wrap);}
+ if(!root.childElementCount)root.append(node('p','Thông tin chi tiết nằm trong mục kỹ thuật bên dưới.','muted'));return root;}
+
+export function plainText(value){return String(value??'').replace(/\bSKU\b/g,'mã hàng').replace(/revision\/generation|Revision\/generation/gi,'phiên bản dữ liệu').replace(/\brevision\b/gi,'phiên bản dữ liệu').replace(/\bchecksum\b|\bdigest\b/gi,'mã kiểm tra').replace(/\bOutbox\b/g,'dữ liệu chờ đồng bộ').replace(/\bsnapshot\b/gi,'bản dữ liệu tại thời điểm lưu').replace(/\bjob\b/gi,'lần xử lý').replace(/\bchunk\b/gi,'nhóm dữ liệu').replace(/\bsandbox\b/gi,'môi trường thử').replace(/\bproduction\b/gi,'dữ liệu thật').replace(/\bcommit\b/gi,'lưu thay đổi').replace(/\brequest index\b/gi,'mã chống trùng giao dịch').replace(/\bID\b/g,'mã nội bộ').replace(/\bFirebase\b/g,'kho dữ liệu').replace(/\bJSON\b/g,'dữ liệu kỹ thuật').replace(/\bactor\b/gi,'người thao tác').replace(/\bcommit\b/gi,'lưu thay đổi').replace(/\bretry\b/gi,'thử lại').replace(/\bACK\b/g,'phản hồi xác nhận').replace(/\bcommand\b/gi,'thao tác').replace(/\bplan\b/gi,'kế hoạch').replace(/\bmeta\b/gi,'thông tin phiên bản');}
+
+// Bulk lifecycle changes use the same domain checks as single-record actions.
+export function selectionCommands(rows,mode,reason){const type=({archive:'product.archive',delete:'product.delete'})[mode];if(!type||!Array.isArray(rows)||rows.length<1||rows.length>25||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>isRetired(r.value)))throw Error('Chọn từ 1 đến 25 hàng đang bán.');if(typeof reason!=='string'||reason.trim().length<5)throw Error('Nhập lý do ít nhất 5 ký tự.');return rows.map(row=>({type,id:row.id,args:{},reason:reason.trim()}));}

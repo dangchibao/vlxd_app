@@ -1,0 +1,14 @@
+{
+  "name": "vlxd-admin",
+  "compatibility_date": "2026-11-24",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "vars": {
+    "FIREBASE_API_KEY": "AIzaSyDpAHB-3Vx-ILrrCvf7BTAMWOTJOq0RJhg",
+    "ADMIN_ACCOUNTS": "[{\"uid\":\"vTqMT6544MUVsymit010zVhkIo03\",\"email\":\"admin@accounts.bayhai.invalid\"},{\"uid\":\"DmO4EXiTUTVQMiBIN83FyDYkNK63\",\"email\":\"dangchibao2001@gmail.com\"}]",
+    "CATALOG_WRITE": "1",
+    "IAM_READ_ONLY": "0"
+  },
+  "pages_build_output_dir": "./public"
+}

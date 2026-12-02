@@ -64,7 +64,7 @@ void main() {
     final c = await open(tester);
     final salaryBefore = c.data.payroll.first['salary'];
     final advanceBefore = c.data.payroll.first['advance'];
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Lương nhân viên'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Nhân viên'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Cài đặt lương'), findsOneWidget);
     expect(find.text('Tạo kỳ lương'), findsOneWidget);
@@ -81,7 +81,7 @@ void main() {
     testWidgets('$role can edit payroll through settings', (tester) async {
       final c = await open(tester, role: role);
       final p = c.data.payroll.first;
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Lương nhân viên'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Nhân viên'));
       await tester.pumpAndSettle();
       final gear = find.byTooltip('Cài đặt lương');
       expect(gear, findsOneWidget);

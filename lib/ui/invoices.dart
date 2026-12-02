@@ -33,7 +33,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
     final today = DateTime(now.year, now.month, now.day);
     DateTimeRange? next;
     if (value == 'Tùy chọn') {
-      next = await showDateRangePicker(
+      next = await _uiDateRangePicker(
         context: context,
         firstDate: DateTime(2000),
         lastDate: DateTime(now.year + 10),
@@ -232,10 +232,9 @@ class _InvoicesPageState extends State<InvoicesPage> {
                 'Tổng tiền cao nhất' => (b['total'] as int).compareTo(
                   a['total'] as int,
                 ),
-                'Còn nợ nhiều nhất' =>
-                  ((b['total'] as int) - ShopData.collected(b)).compareTo(
-                    (a['total'] as int) - ShopData.collected(a),
-                  ),
+                'Còn nợ nhiều nhất' => ShopData.balanceDue(
+                  b,
+                ).compareTo(ShopData.balanceDue(a)),
                 _ => '${b['soldAt'] ?? b['at']}'.compareTo(
                   '${a['soldAt'] ?? a['at']}',
                 ),
@@ -251,6 +250,16 @@ class _InvoicesPageState extends State<InvoicesPage> {
             'Lấy trực tiếp từ đơn đã bán • Bấm một hóa đơn để xem sản phẩm và in PDF',
           ),
           const SizedBox(height: 12),
+          if (_uiWideTable(context)) ...[
+            Row(key: const ValueKey('invoice-summary-metrics'), children: [
+              Expanded(child: _uiMetric('Số hóa đơn đang lọc', '${invoices.length}', Icons.receipt_long_outlined, blue)),
+              const SizedBox(width: 10),
+              Expanded(child: _uiMetric('Tổng tiền đang lọc', money(invoices.fold<int>(0, (s, o) => s + (o['total'] as int))), Icons.payments_outlined, VlxdPalette.success)),
+              const SizedBox(width: 10),
+              Expanded(child: _uiMetric('Còn nợ đang lọc', money(invoices.fold<int>(0, (s, o) => s + ShopData.balanceDue(o))), Icons.account_balance_wallet_outlined, VlxdPalette.warning)),
+            ]),
+            const SizedBox(height: 10),
+          ],
           panel(
             Row(
               children: [
@@ -273,12 +282,14 @@ class _InvoicesPageState extends State<InvoicesPage> {
                   onPressed: () => setState(
                     () => advancedFiltersExpanded = !advancedFiltersExpanded,
                   ),
-                  icon: Icon(advancedFiltersExpanded
-                      ? Icons.expand_less
-                      : Icons.tune),
-                  label: Text(advancedFiltersExpanded
-                      ? 'Ẩn lọc'
-                      : (compact ? 'Lọc' : 'Bộ lọc')),
+                  icon: Icon(
+                    advancedFiltersExpanded ? Icons.expand_less : Icons.tune,
+                  ),
+                  label: Text(
+                    advancedFiltersExpanded
+                        ? 'Ẩn lọc'
+                        : (compact ? 'Lọc' : 'Bộ lọc'),
+                  ),
                 ),
               ],
             ),
@@ -357,7 +368,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
                               style: const TextStyle(fontSize: 12),
                             ),
                             Text(
-                              'Đã trả ${money(ShopData.collected(invoice))}',
+                              'Đã trả ${money(ShopData.netCollected(invoice))}',
                               style: const TextStyle(fontSize: 12),
                             ),
                             Row(
@@ -367,12 +378,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
                                   style: TextStyle(fontSize: 12),
                                 ),
                                 Text(
-                                  money(
-                                    invoice['status'] == 'Đã trả hàng'
-                                        ? 0
-                                        : (invoice['total'] as int) -
-                                              ShopData.collected(invoice),
-                                  ),
+                                  money(ShopData.balanceDue(invoice)),
                                   style: const TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
@@ -440,15 +446,10 @@ class _InvoicesPageState extends State<InvoicesPage> {
                                 DataCell(Text(invoiceCustomer(c.data, o))),
                                 DataCell(Text(day(o['soldAt'] ?? o['at']))),
                                 DataCell(Text(money(o['total']))),
-                                DataCell(Text(money(ShopData.collected(o)))),
+                                DataCell(Text(money(ShopData.netCollected(o)))),
                                 DataCell(
                                   Text(
-                                    money(
-                                      o['status'] == 'Đã trả hàng'
-                                          ? 0
-                                          : (o['total'] as int) -
-                                                ShopData.collected(o),
-                                    ),
+                                    money(ShopData.balanceDue(o)),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -491,7 +492,7 @@ class _InvoicesPageState extends State<InvoicesPage> {
             ),
           const SizedBox(height: 12),
           hint(
-            '${invoices.length} hóa đơn • Tổng ${money(invoices.fold<int>(0, (s, o) => s + (o['total'] as int)))} • Còn nợ ${money(invoices.fold<int>(0, (s, o) => s + (o['total'] as int) - ShopData.collected(o)))}',
+            '${invoices.length} hóa đơn • Tổng ${money(invoices.fold<int>(0, (s, o) => s + (o['total'] as int)))} • Còn nợ ${money(invoices.fold<int>(0, (s, o) => s + ShopData.balanceDue(o)))}',
           ),
         ],
       );
@@ -535,6 +536,13 @@ class InvoicePrintPreview extends StatefulWidget {
   State<InvoicePrintPreview> createState() => _InvoicePrintPreviewState();
 }
 
+Future<void> _openInvoicePreview(BuildContext context, Json order, {required bool demo, bool provisional = false}) =>
+    _openUiWorkspace(context, Scaffold(
+      appBar: AppBar(title: Text(provisional ? 'Xem phiếu tạm' : 'Xem trước hóa đơn'),
+        leading: BackButton(onPressed: () => Navigator.of(context).pop())),
+      body: InvoicePrintPreview(order: order, demo: demo, provisional: provisional),
+    ), width: 760, height: 680);
+
 // Two separate views: paper selection first, PDF preview only after choosing.
 enum _InvoicePaper { k80, a4 }
 
@@ -560,9 +568,7 @@ class _InvoicePaperSelector extends StatelessWidget {
         style: OutlinedButton.styleFrom(
           alignment: Alignment.centerLeft,
           foregroundColor: const Color(0xFF142D50),
-          backgroundColor: primary
-              ? const Color(0xFFEAF3FF)
-              : Colors.white,
+          backgroundColor: primary ? const Color(0xFFEAF3FF) : Colors.white,
           side: BorderSide(
             color: primary ? const Color(0xFF086EEB) : const Color(0xFFD4E0F0),
             width: primary ? 1.5 : 1,
@@ -660,6 +666,30 @@ class _InvoicePaperSelector extends StatelessWidget {
 
 class _InvoicePrintPreviewState extends State<InvoicePrintPreview> {
   _InvoicePaper? selectedPaper;
+  bool printingReceipt = false;
+
+  Future<void> _printK80() async {
+    if (printingReceipt) return;
+    setState(() => printingReceipt = true);
+    try {
+      final receipt = await PrintService.receipt80(widget.order,
+        PrintService.customerSnapshot(widget.order), demo: widget.demo,
+        provisional: widget.provisional);
+      await Printing.layoutPdf(name: 'hoa-don-${widget.order['id']}-K80.pdf',
+        format: receipt.format, dynamicLayout: false, forceCustomPrintPaper: true,
+        onLayout: (_) async => receipt.bytes);
+    } catch (error) {
+      if (mounted) {
+        await safeDialog<void>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Không in được K80'),
+          content: Text('$error\nĐơn đã lưu không thay đổi.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng'))],
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => printingReceipt = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -734,6 +764,7 @@ class _InvoicePrintPreviewState extends State<InvoicePrintPreview> {
                   canChangeOrientation: false,
                   canChangePageFormat: false,
                   dynamicLayout: false,
+                  allowPrinting: paper != _InvoicePaper.k80,
                   canDebug: false,
                   build: (_) => paper == _InvoicePaper.k80
                       ? PrintService.receipt80Pdf(
@@ -757,6 +788,15 @@ class _InvoicePrintPreviewState extends State<InvoicePrintPreview> {
               },
             ),
           ),
+          if (paper == _InvoicePaper.k80)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: FilledButton.icon(
+                onPressed: printingReceipt ? null : _printK80,
+                icon: const Icon(Icons.print_outlined),
+                label: Text(printingReceipt ? 'Đang chuẩn bị...' : 'In K80 · 80 mm'),
+              ),
+            ),
           if (compact)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 4, horizontal: 8),

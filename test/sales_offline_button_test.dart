@@ -94,7 +94,7 @@ void main() {
     final customer = controller.data.customers.firstWhere(
       (p) => p['id'] == 'KH001',
     );
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const ValueKey<String>('')));
     await tester.pumpAndSettle();
     await tester.tap(find.text(customer['name'] as String).last);
     await tester.pumpAndSettle();

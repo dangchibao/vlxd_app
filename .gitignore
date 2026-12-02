@@ -64,6 +64,7 @@ firebase-debug.*
 
 # Local patch archives and distribution packages are not application source.
 /backup/legacy-patches/
+/backup/cleanup-20261125/
 /release/
 /.firebase/
 *.bak
@@ -82,3 +83,25 @@ firebase-debug.*
 /.vlxd_*/
 /.web_pwa_*/
 /.windows_setup_*/
+/super_admin/.state/
+
+# Distribution, generated Super Admin assets and local credentials
+*.zip
+*.zip.sha256
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+application_default_credentials.json
+/android/key.properties
+/.wrangler/
+/super_admin/cloud/bundle-review-*/
+/super_admin/cloud/LAST_REVIEW_BUNDLE.txt
+/super_admin/integration/generated/
+/super_admin/super_admin/.state/
+/.vlxd_unified_compile_*/
+/.uiux_*/
+/.fix_gia_nhap*/
+/GOI_DA_PASS_LUU_TRU/

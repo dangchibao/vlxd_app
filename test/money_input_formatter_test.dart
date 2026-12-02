@@ -54,4 +54,35 @@ void main() {
     expect(result.text, '12 345');
     expect(result.selection.baseOffset, 2);
   });
+
+  test('whole VND preserves grouping and rejects ambiguous values', () {
+    for (final input in ['150000', '150.000', '150 000', '150\u00a0000']) {
+      expect(parseWholeVnd(input), 150000);
+    }
+    for (final input in [
+      '-100',
+      '1.5',
+      'abc',
+      '1e3',
+      '1,500',
+      '15 00',
+      '0x10',
+      '9007199254740992',
+    ]) {
+      expect(parseWholeVnd(input), isNull, reason: input);
+      final edit = value(input, input.length);
+      expect(
+        const MoneyInputFormatter(strict: true)
+            .formatEditUpdate(value('', 0), edit),
+        edit,
+      );
+    }
+  });
+
+  test('strict mode can keep typing through automatic group separators', () {
+    final result = const MoneyInputFormatter(strict: true)
+        .formatEditUpdate(value('1 234', 5), value('1 2345', 6));
+    expect(result.text, '12 345');
+    expect(result.selection.baseOffset, 6);
+  });
 }

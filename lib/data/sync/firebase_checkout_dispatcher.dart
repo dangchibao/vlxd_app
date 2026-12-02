@@ -61,6 +61,7 @@ class FirebaseCheckoutDispatcher {
         (data, current) =>
             _validateBusiness(() => command.apply(data, current)),
         actor,
+        expectedAdminEpoch: command.adminEpoch,
       );
       return;
     }
@@ -101,10 +102,13 @@ class FirebaseCheckoutDispatcher {
     }
 
     // Đọc hồ sơ từ server, không dựa vào cache.
-    final profileSnapshot = await repository.firestore
-        .collection(StoreProfile.profilesPath(repository.storeId))
-        .doc(currentUser.uid)
-        .get(const GetOptions(source: Source.server));
+    final profileSnapshot = await FirestoreRepository.readServerSnapshot(
+      repository.firestore
+          .collection(StoreProfile.profilesPath(repository.storeId))
+          .doc(currentUser.uid)
+          .get(const GetOptions(source: Source.server)),
+      (snapshot) => snapshot.metadata,
+    );
 
     final profile = profileSnapshot.data();
 
@@ -204,6 +208,7 @@ class FirebaseCheckoutDispatcher {
           lines: lines,
           customerId: command.customerId,
           paid: command.paid,
+          paymentMethod: command.paymentMethod,
           ship: command.ship,
           discount: command.discount,
           hold: command.hold,
@@ -212,6 +217,7 @@ class FirebaseCheckoutDispatcher {
         );
       }),
       actor,
+      expectedAdminEpoch: command.adminEpoch,
     );
 
     final order = transaction.result;

@@ -24,7 +24,7 @@ class OfflineOrdersPage extends StatefulWidget {
 class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   late Stream<List<PendingOperation>> _operations;
   String _searchText = '';
-  String _statusFilter = 'all';
+  String _statusFilter = 'active';
 
   @override
   void initState() {
@@ -478,7 +478,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Đơn chờ đồng bộ'),
+      leading: BackButton(onPressed: () => Navigator.of(context).pop()),
+      title: const Text('Trạng thái đồng bộ'),
       actions: [
         if (Get.isRegistered<AutoSyncCoordinator>())
           IconButton(
@@ -537,7 +538,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             .length;
         final search = _searchText.trim().toLowerCase();
         final filtered = items.where((operation) {
-          if (_statusFilter != 'all' && operation.status != _statusFilter) {
+          if (_statusFilter == 'active' && !['pending', 'syncing', 'failed'].contains(operation.status)) return false;
+          if (_statusFilter != 'active' && _statusFilter != 'all' && operation.status != _statusFilter) {
             return false;
           }
           if (search.isEmpty) return true;
@@ -568,7 +570,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Danh sách tự cập nhật khi trạng thái trên máy thay đổi.',
+                    'Giao dịch hợp lệ tự đồng bộ khi có mạng và phiên đăng nhập hợp lệ.',
                     style: TextStyle(color: Color(0xFF526780), fontSize: 13),
                   ),
                   const SizedBox(height: 12),
@@ -588,11 +590,12 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                     child: Row(
                       children: [
                         for (final filter in const <(String, String)>[
+                          ('active', 'Cần xử lý'),
                           ('all', 'Tất cả'),
                           ('pending', 'Chờ đồng bộ'),
                           ('syncing', 'Đang xử lý'),
                           ('failed', 'Cần kiểm tra'),
-                          ('synced', 'Đã xác nhận'),
+                          ('synced', 'Lịch sử thành công'),
                           ('cancelled', 'Đã bỏ'),
                         ])
                           Padding(
@@ -629,7 +632,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                   ),
                   if (needsReviewCount > 0)
                     const Text(
-                      'Đơn cần kiểm tra không tự gửi lại. Hãy đối chiếu Firebase trước khi xử lý.',
+                      'Lỗi mạng tạm thời sẽ được thử lại an toàn. Xung đột hoặc kết quả chưa rõ cần kiểm tra.',
                       style: TextStyle(
                         color: Color(0xFFB3261E),
                         fontWeight: FontWeight.w600,
@@ -640,7 +643,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             ),
             Expanded(
               child: filtered.isEmpty
-                  ? const Center(child: Text('Không tìm thấy đơn phù hợp.'))
+                  ? Center(child: Text(search.isEmpty && _statusFilter == 'active' ? 'Không có giao dịch đang chờ hoặc cần xử lý.' : 'Không tìm thấy đơn phù hợp.'))
                   : ListView.builder(
                       padding: const EdgeInsets.all(16),
                       itemCount: filtered.length,

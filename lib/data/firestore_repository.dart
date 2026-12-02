@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/shop.dart';
+import '../domain/admin_epoch.dart';
 import 'demo_repository.dart';
 import 'data_generation.dart';
 
@@ -12,7 +14,8 @@ import 'data_generation.dart';
 class FirestoreRepository implements TransactionalShopRepository {
   final FirebaseFirestore firestore;
   final String storeId;
-  ({ShopData data, int revision, String? generation})? _checkpoint;
+  ({ShopData data, int revision, String? generation, int adminEpoch})?
+  _checkpoint;
 
   /// Rows downloaded by this repository, excluding metadata and empty queries.
   /// Diagnostic count, not a Firestore billing estimate.
@@ -27,6 +30,7 @@ class FirestoreRepository implements TransactionalShopRepository {
     'audit',
     'notifications',
     'stockMoves',
+    'businessEntries',
   ];
   DocumentReference<Json> get meta =>
       firestore.doc('stores/$storeId/meta/state');
@@ -34,7 +38,7 @@ class FirestoreRepository implements TransactionalShopRepository {
       firestore.collection('stores/$storeId/$name');
   static Map<String, Json> indexed(ShopData data, String name) {
     final result = <String, Json>{};
-    for (final value in data.toJson()[name] as List) {
+    for (final value in (data.toJson()[name] ?? const []) as List) {
       final row = Json.from(value);
       // Legacy local demo rows have no IDs; assign only when importing explicitly.
       row['id'] ??= const Uuid().v4();
@@ -43,13 +47,47 @@ class FirestoreRepository implements TransactionalShopRepository {
     return result;
   }
 
-  Future<({ShopData data, int revision, String? generation})> _read() async {
+  static void requireServerSnapshot(SnapshotMetadata metadata) {
+    if (metadata.isFromCache || metadata.hasPendingWrites) {
+      throw FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'unavailable',
+        message: 'Chưa nhận được dữ liệu xác nhận từ Firebase.',
+      );
+    }
+  }
+
+  static Future<T> readServerSnapshot<T>(
+    Future<T> read,
+    SnapshotMetadata Function(T) metadata,
+  ) async {
+    try {
+      final snapshot = await read.timeout(const Duration(seconds: 12));
+      requireServerSnapshot(metadata(snapshot));
+      return snapshot;
+    } on TimeoutException {
+      throw FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'deadline-exceeded',
+        message: 'Firebase chưa xác nhận dữ liệu trong thời gian chờ.',
+      );
+    }
+  }
+
+  Future<DocumentSnapshot<Json>> _serverMeta() => readServerSnapshot(
+    meta.get(const GetOptions(source: Source.server)),
+    (s) => s.metadata,
+  );
+
+  Future<({ShopData data, int revision, String? generation, int adminEpoch})>
+  _read() async {
     // Queries are outside the transaction; the double-read detects intervening
     // commits. The transaction below compares the same revision before writes.
     for (var retry = 0; retry < 5; retry++) {
-      final before = await meta.get(const GetOptions(source: Source.server));
+      final before = await _serverMeta();
       final revision = (before.data()?['revision'] as int?) ?? 0;
       final generation = before.data()?['generation'] as String?;
+      final adminEpoch = parseAdminEpoch(before.data()?['adminEpoch']);
       if (generation != null && generation != storeDataGeneration) {
         throw StateError(
           'Dữ liệu cửa hàng đã được làm mới. Hãy cập nhật ứng dụng.',
@@ -59,28 +97,39 @@ class FirestoreRepository implements TransactionalShopRepository {
       final incremental =
           checkpoint != null &&
           checkpoint.generation == generation &&
+          canUseIncrementalAdminEpoch(checkpoint.adminEpoch, adminEpoch) &&
           checkpoint.revision <= revision;
-      final snapshots = incremental && checkpoint.revision == revision
-          ? <QuerySnapshot<Json>>[]
-          : await Future.wait(
-              collections.map((name) {
-                final Query<Json> query = incremental
-                    ? rows(name)
-                          .where('revision', isGreaterThan: checkpoint.revision)
-                    : rows(name);
-                return query.get(const GetOptions(source: Source.server));
-              }),
-            );
+      if (incremental && checkpoint.revision == revision) {
+        return (
+          data: checkpoint.data.copy(),
+          revision: revision,
+          generation: generation,
+          adminEpoch: adminEpoch,
+        );
+      }
+      final snapshots = await Future.wait(
+        collections.map((name) {
+          final query = incremental
+              ? rows(name).where('revision', isGreaterThan: checkpoint.revision)
+              : rows(name);
+          return readServerSnapshot(
+            query.get(const GetOptions(source: Source.server)),
+            (s) => s.metadata,
+          );
+        }),
+      );
       rowDocumentsRead += snapshots.fold(
         0,
         (totalRows, snapshot) => totalRows + snapshot.docs.length,
       );
-      final after = await meta.get(const GetOptions(source: Source.server));
+      final after = await _serverMeta();
       if (revision != ((after.data()?['revision'] as int?) ?? 0) ||
-          generation != after.data()?['generation']) {
+          generation != after.data()?['generation'] ||
+          adminEpoch != parseAdminEpoch(after.data()?['adminEpoch'])) {
         continue;
       }
-      // Rows are soft-deleted by the domain. Physical resets change generation.
+      // A privileged correction must advance adminEpoch in the same commit.
+      // An epoch change invalidates incremental checkpoints, including deletions.
       // Keep this checkpoint only in memory; a new repository starts with a full read.
       final json = incremental
           ? checkpoint.data.copy().toJson()
@@ -95,12 +144,13 @@ class FirestoreRepository implements TransactionalShopRepository {
         }).toList();
         json[collections[i]] = incremental
             ? <String, Json>{
-                for (final row in json[collections[i]] as List)
+                for (final row in (json[collections[i]] ?? const []) as List)
                   (row as Json)['id'] as String: row,
                 for (final row in changed) row['id'] as String: row,
               }.values.toList()
             : changed;
       }
+      json['adminEpoch'] = adminEpoch;
       final data = ShopData.fromJson(json);
       for (final list in [
         data.orders,
@@ -120,26 +170,36 @@ class FirestoreRepository implements TransactionalShopRepository {
         data: data.copy(),
         revision: revision,
         generation: generation,
+        adminEpoch: adminEpoch,
       );
-      return (data: data, revision: revision, generation: generation);
+      return (
+        data: data,
+        revision: revision,
+        generation: generation,
+        adminEpoch: adminEpoch,
+      );
     }
     throw StateError('Dữ liệu đang thay đổi liên tục. Vui lòng tải lại.');
   }
 
   @override
-  Future<ShopData> load() async => (await _read()).data;
-  @override
-  Stream<ShopData> watch() => meta
+  Future<ShopData> load() async => (await loadConfirmed()).data;
+
+  Future<({ShopData data, int revision})> loadConfirmed() async {
+    final result = await _read();
+    return (data: result.data, revision: result.revision);
+  }
+
+  // Cache events mark the view stale. Server events, including a same-revision
+  // reconnect, can retry a previous unsuccessful fetch.
+  Stream<bool> watchServer() => meta
       .snapshots(includeMetadataChanges: true)
-      .where((snapshot) => !snapshot.metadata.isFromCache)
-      // A metadata-only event must not queue a second eight-collection read.
-      // Those redundant reads can delay the newest product/image in the UI.
-      .distinct(
-        (previous, next) =>
-            previous.data()?['revision'] == next.data()?['revision'] &&
-            previous.data()?['generation'] == next.data()?['generation'],
-      )
-      .asyncMap((_) => load());
+      .map((s) => !s.metadata.isFromCache && !s.metadata.hasPendingWrites);
+
+  @override
+  Stream<ShopData> watch() =>
+      watchServer().where((confirmed) => confirmed).asyncMap((_) => load());
+
   @override
   Future<void> save(ShopData data) =>
       throw UnsupportedError('Dữ liệu thật chỉ được ghi qua giao dịch.');
@@ -147,11 +207,14 @@ class FirestoreRepository implements TransactionalShopRepository {
   @override
   Future<({ShopData data, T result})> transact<T>(
     T Function(ShopData data, Actor actor) operation,
-    Actor actor,
-  ) async {
+    Actor actor, {
+    int? expectedAdminEpoch,
+  }) async {
     actor.requireAccess();
     for (var retry = 0; retry < 5; retry++) {
       final snapshot = await _read();
+      final expected = expectedAdminEpoch ??= snapshot.adminEpoch;
+      requireAdminEpoch(expected, snapshot.adminEpoch);
       final next = snapshot.data.copy();
       final result = operation(next, actor);
       // Assign stable IDs before diffing and persisting new ledger entries.
@@ -193,7 +256,9 @@ class FirestoreRepository implements TransactionalShopRepository {
           final current = await tx.get(meta);
           if (((current.data()?['revision'] as int?) ?? 0) !=
                   snapshot.revision ||
-              current.data()?['generation'] != snapshot.generation) {
+              current.data()?['generation'] != snapshot.generation ||
+              parseAdminEpoch(current.data()?['adminEpoch']) !=
+                  snapshot.adminEpoch) {
             throw const RevisionConflict();
           }
           final envelope = <String, dynamic>{
@@ -206,6 +271,7 @@ class FirestoreRepository implements TransactionalShopRepository {
             ...envelope,
             'auditId': auditId,
             if (snapshot.generation != null) 'generation': storeDataGeneration,
+            if (snapshot.adminEpoch != 0) 'adminEpoch': snapshot.adminEpoch,
           });
           tx.set(rows('audit').doc(auditId), {
             ...envelope,
@@ -247,9 +313,7 @@ class FirestoreRepository implements TransactionalShopRepository {
           'aborted',
           'failed-precondition',
         ].contains(error.code)) {
-          final current = await meta.get(
-            const GetOptions(source: Source.server),
-          );
+          final current = await _serverMeta();
           if (((current.data()?['revision'] as int?) ?? 0) !=
               snapshot.revision) {
             continue;

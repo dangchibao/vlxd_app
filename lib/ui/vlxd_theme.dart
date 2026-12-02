@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 /// VLXD Bay Hai - visual style only. No changes to business logic or data.
 /// Blue = primary action, green = success, amber = attention, red = danger.
 abstract final class VlxdPalette {
-  static const primary = Color(0xFF0869DC);
+  static const primary = Color(0xFF0866DD);
   static const primaryDark = Color(0xFF094B9F);
-  static const ink = Color(0xFF173253);
+  static const ink = Color(0xFF142B49);
   static const secondary = Color(0xFF617793);
-  static const background = Color(0xFFF4F7FC);
+  static const background = Color(0xFFF2F5FA);
   static const border = Color(0xFFDCE5F0);
   static const success = Color(0xFF147B55);
   static const warning = Color(0xFFA85B00);
@@ -122,7 +122,7 @@ abstract final class VlxdUiTheme {
           backgroundColor: VlxdPalette.primary,
           foregroundColor: Colors.white,
           minimumSize: const Size(40, 42),
-          padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -134,7 +134,7 @@ abstract final class VlxdUiTheme {
           foregroundColor: VlxdPalette.primaryDark,
           side: outline,
           minimumSize: const Size(40, 41),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -190,7 +190,7 @@ abstract final class VlxdUiTheme {
         insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         titleTextStyle: const TextStyle(
           fontSize: 21,
           color: VlxdPalette.ink,

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -218,5 +220,36 @@ void main() {
     expect(controller.requestId, isNot(id));
     expect(controller.busy, isFalse);
     expect(await outbox.getById(id), isNull);
+  });
+
+  test(
+    'rejects malformed money before inserting a checkout in SQLite',
+    () async {
+      final valid = controller.prepareOfflineCheckout(
+        customerId: 'KH001',
+        paid: 100000,
+        ship: 0,
+      );
+      final invalid = OfflineCheckoutCommand.decode(
+        jsonEncode(valid.toJson()..['paid'] = -100),
+      );
+      await expectLater(outbox.enqueueCheckout(invalid), throwsArgumentError);
+      expect(await outbox.getById(invalid.requestId), isNull);
+      expect(controller.data.orders, isEmpty);
+    },
+  );
+
+  test('blocks a customer that disappeared before saving offline', () async {
+    await expectLater(
+      controller.queueOfflineCheckout(
+        outbox: outbox,
+        customerId: 'missing',
+        paid: 0,
+        ship: 0,
+      ),
+      throwsStateError,
+    );
+    expect(await outbox.getPending(), isEmpty);
+    expect(controller.cart, isNotEmpty);
   });
 }

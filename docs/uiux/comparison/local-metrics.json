@@ -1,0 +1,38 @@
+{
+  "browser": "Edge headless",
+  "deviceScaleFactor": 1.5,
+  "startupMs": 2737,
+  "openPosMs": 611,
+  "metrics": [
+    {
+      "width": 1280,
+      "height": 720,
+      "jsHeapMiB": 37,
+      "documentWidth": 1280
+    },
+    {
+      "width": 430,
+      "height": 932,
+      "jsHeapMiB": 44,
+      "documentWidth": 430
+    },
+    {
+      "width": 390,
+      "height": 450,
+      "jsHeapMiB": 49,
+      "documentWidth": 390
+    },
+    {
+      "width": 360,
+      "height": 800,
+      "jsHeapMiB": 46,
+      "documentWidth": 360
+    },
+    {
+      "width": 1366,
+      "height": 768,
+      "jsHeapMiB": 52,
+      "documentWidth": 1366
+    }
+  ]
+}

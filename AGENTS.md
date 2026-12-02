@@ -15,6 +15,11 @@
 - SQLite/Drift đã lưu nháp, cache theo UID và Outbox; sync engine đồng bộ bán hàng, nhập kho, thu nợ khi app mở. Firestore vẫn xác nhận chứng từ chính thức. Không đổi schema/repository hoặc coi mọi thao tác đều ghi được offline; xem PROJECT_STATUS.md.
 - Không coi Firestore cache hoặc demo SharedPreferences là offline-first production. Không bỏ cơ chế revision/requestId hiện tại trước khi cơ chế thay thế được kiểm thử.
 
+## Mã nguồn và lệnh chính
+
+- App Flutter ở `lib/`. Super Admin tích hợp ở `super_admin/`, gồm `integration/` (gateway, UI, preview), `super_admin/` (backend), `cloud/` (Worker hợp nhất), `online/` (Worker tương thích), và `migration/` (runbook có chốt riêng).
+- Chạy `node tools/vlxd.mjs test-app`, `test-admin` hoặc `verify` tùy phạm vi. Xem README cho preview, build và sao lưu. Các gói và overlay lịch sử nằm ngoài workspace. Không áp lại lên source chính thức.
+
 ## Bất biến nghiệp vụ
 
 - Tiền VND là số nguyên; lượng m²/m³ hiện dùng đơn vị 1/10.000. Dùng helper/domain hiện có, không chuyển sang double cho lưu tiền/số dư.

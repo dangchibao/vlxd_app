@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../local/app_database.dart';
 
 import 'offline_checkout_command.dart';
+import 'offline_checkout_preflight.dart';
 import 'offline_book_operation.dart';
 
 String? offlineOperationOwner(PendingOperation row) {
@@ -82,17 +83,8 @@ class OutboxRepository {
   /// Lưu lệnh checkout vào Outbox.
   /// Không tự gửi Firebase ở bước này.
   Future<void> enqueueCheckout(OfflineCheckoutCommand command) async {
-    if (command.requestId.trim().isEmpty || command.requestId.contains('/')) {
-      throw ArgumentError('Mã giao dịch không hợp lệ.');
-    }
-
-    if (command.actorId.trim().isEmpty) {
-      throw ArgumentError('Thiếu tài khoản tạo đơn.');
-    }
-
-    if (command.lines.isEmpty) {
-      throw ArgumentError('Không thể lưu đơn hàng trống.');
-    }
+    final invalid = OfflineCheckoutPreflight.invalidReason(command);
+    if (invalid != null) throw ArgumentError(invalid);
 
     await enqueue(
       id: command.requestId,
@@ -183,11 +175,11 @@ class OutboxRepository {
     required String id,
     required int expectedAttempts,
     required String expectedError,
-    int maxAttempts = 3,
+    int? maxAttempts = 3,
   }) async {
     if (!expectedError.startsWith('temporary:') ||
         expectedAttempts < 1 ||
-        expectedAttempts >= maxAttempts) {
+        (maxAttempts != null && expectedAttempts >= maxAttempts)) {
       return false;
     }
     final changed =

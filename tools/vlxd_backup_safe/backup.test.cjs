@@ -21,7 +21,7 @@ test('backup/verify/restore round trip preserves ledgers and Auth; live/occupied
   fs.mkdirSync(directory,{recursive:true});
   const file=path.join(directory,`snapshot-${suffix}.json`);
   const user=await auth.createUser({email:`restore-${suffix}@example.test`,password:'Emulator-only-12345'});
-  const stamp=admin.firestore.Timestamp.fromMillis(1795300000000);
+  const stamp=new admin.firestore.Timestamp(1795300000,123456000);
   const fixtures={
     products:[{id:'P1',value:{id:'P1',name:'Gạch mẫu',unit:'m²',images:['dGVzdA=='],lots:[{id:'L1',area:120000,reserved:20000,cost:100000}]}}],
     customers:[{id:'C1',value:{id:'C1',name:'Khách mẫu',receivableAdjustment:0,receivedAdjustment:0}}],
@@ -44,6 +44,9 @@ test('backup/verify/restore round trip preserves ledgers and Auth; live/occupied
   };
   assert.equal(command('backup','--out',file).status,0);
   assert.equal(command('verify','--file',file).status,0);
+  const denied=command('restore-staging','--project','vlxd-bay-hai','--file',file,'--target-store',target,'--apply');
+  assert.notEqual(denied.status,0);
+  assert.match(denied.stderr,/Chỉ khôi phục vào vlxd-staging/);
   const body=JSON.parse(fs.readFileSync(file,'utf8'));
   assert.equal(body.collections.products[0].data.value.images[0],'dGVzdA==');
   assert.equal('users' in body.collections,false);

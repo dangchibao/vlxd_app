@@ -93,8 +93,11 @@ void main() {
       await tester.enterText(input('Mã sản phẩm / mã vạch'), 'NEW-TEST');
 
       await tester.enterText(input('Tên sản phẩm'), 'Gạch mới');
-
-      await tester.tap(find.text('Lưu thay đổi'));
+      final initialReceipt = find.byKey(const ValueKey('initial-receipt-toggle'));
+      await tester.ensureVisible(initialReceipt);
+      await tester.tap(initialReceipt);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lưu sản phẩm'));
       await tester.pumpAndSettle();
 
       expect(c.data.products.where((p) => p.code == 'NEW-TEST'), hasLength(1));

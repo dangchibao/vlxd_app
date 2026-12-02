@@ -5,14 +5,8 @@ part of 'app.dart';
 class VlxdMobileProductsView extends StatelessWidget {
   const VlxdMobileProductsView({super.key});
 
-  void _filters(BuildContext context, ShopController shop) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => FractionallySizedBox(
-        heightFactor: .75,
-        child: StatefulBuilder(
+  static void showFilters(BuildContext context, ShopController shop) {
+    Widget filters(BuildContext sheetContext) => StatefulBuilder(
           builder: (context, updateSheet) => ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -60,7 +54,7 @@ class VlxdMobileProductsView extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               const Text(
-                'Danh mục gợi ý',
+                'Nhóm hàng',
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
@@ -112,9 +106,27 @@ class VlxdMobileProductsView extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
+        );
+    if (MediaQuery.sizeOf(context).width >= 1000) {
+      final anchor = context.findRenderObject() as RenderBox?;
+      final point = anchor?.localToGlobal(Offset(0, anchor.size.height));
+      showDialog<void>(context: context, builder: (dialog) => LayoutBuilder(
+        builder: (context, box) {
+          final width = math.min(420.0, box.maxWidth - 24);
+          final height = math.min(480.0, box.maxHeight - 24);
+          return Stack(children: [Positioned(
+            left: (point?.dx ?? 12).clamp(12.0, box.maxWidth - width - 12).toDouble(),
+            top: (point?.dy ?? 12).clamp(12.0, box.maxHeight - height - 12).toDouble(),
+            width: width, height: height,
+            child: Material(color: Colors.white, borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias, child: filters(dialog)),
+          )]);
+        },
+      ));
+    } else {
+      showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true,
+        builder: (sheet) => FractionallySizedBox(heightFactor: .75, child: filters(sheet)));
+    }
   }
 
   // vlxd-mobile-details-real-v3: show secondary facts on demand, no data lost.
@@ -130,7 +142,7 @@ class VlxdMobileProductsView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${p.code} • ${p.size} • ${p.supplier}'),
+            Text('${p.code} • ${p.size} • ${_catalogSupplierLabel(Get.find<ShopController>().data, p)}'),
             const SizedBox(height: 10),
             Text('Giá bán: ${money(p.price)} / ${p.unit}'),
             Text('Tồn khả dụng: ${area(p.available)} ${p.unit}'),
@@ -184,7 +196,7 @@ class VlxdMobileProductsView extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${p.code} • ${p.size} • ${p.supplier}',
+                        '${p.code} • ${p.size} • ${_catalogSupplierLabel(Get.find<ShopController>().data, p)}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -216,12 +228,14 @@ class VlxdMobileProductsView extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '${productAvailability(p)} • Khả dụng ${area(p.available)} ${p.unit}',
-                        style: const TextStyle(
+                        '${_catalogAvailability(shop, p)} • Khả dụng ${area(p.available)} ${p.unit}',
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF147B55),
+                          color: _needsInitialStock(shop, p) ? const Color(0xFFB45309) : const Color(0xFF147B55),
                         ),
                       ),
+                      if (_needsInitialStock(shop, p))
+                        const Text('Chưa có giá vốn', style: TextStyle(color: Color(0xFFB45309), fontSize: 12)),
                       // Giá vốn và ghi chú xem trong menu Chi tiết.
                     ],
                   ),
@@ -229,32 +243,33 @@ class VlxdMobileProductsView extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            Row(
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (p.active && !p.deleted && !p.archivedFromLists)
-                  OutlinedButton.icon(
-                    onPressed: shop.busy
-                        ? null
-                        : () => receiveStock(context, p),
-                    icon: const Icon(Icons.add_box_outlined, size: 19),
-                    label: const Text('Nhập kho'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0759BB),
-                      backgroundColor: const Color(0xFFF0F7FF),
-                      side: const BorderSide(color: Color(0xFFC0D9F8)),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
+                if (p.active && !p.deleted && !p.archivedFromLists) ...[
+                  IconButton.outlined(
+                    key: ValueKey('mobile-receipt-${p.id}'),
+                    tooltip: 'Nhập kho',
+                    onPressed: shop.busy ? null : () => receiveStock(context, p),
+                    icon: const Icon(Icons.add_box_outlined, color: blue),
                   ),
-                const Spacer(),
+                  IconButton(
+                    key: ValueKey('mobile-catalog-edit-${p.id}'),
+                    tooltip: 'Sửa sản phẩm',
+                    onPressed: shop.busy ? null : () => editProduct(context, original: p),
+                    icon: const Icon(Icons.edit_outlined, color: blue),
+                  ),
+                ],
                 IconButton(
                   key: ValueKey('mobile-catalog-details-${p.id}'),
                   tooltip: 'Xem chi tiết sản phẩm',
                   onPressed: () => _showDetails(context, p),
-                  icon: const Icon(Icons.info_outline, color: Color(0xFF344760)),
+                  icon: const Icon(
+                    Icons.info_outline,
+                    color: Color(0xFF344760),
+                  ),
                 ),
                 PopupMenuButton<String>(
                   key: ValueKey('mobile-catalog-options-${p.id}'),
@@ -268,9 +283,7 @@ class VlxdMobileProductsView extends StatelessWidget {
                     maxWidth: 232,
                   ),
                   onSelected: (action) {
-                    if (action == 'edit') {
-                      editProduct(context, original: p);
-                    } else if (action == 'details') {
+                    if (action == 'details') {
                       _showDetails(context, p);
                     } else if (action == 'correct-unit') {
                       correctReceivedUnitDialog(context, p);
@@ -335,29 +348,6 @@ class VlxdMobileProductsView extends StatelessWidget {
                             ],
                           ),
                         ),
-                      const PopupMenuItem<String>(
-                        value: 'edit',
-                        height: 46,
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.edit_outlined,
-                              color: Color(0xFF1976D2),
-                              size: 21,
-                            ),
-                            SizedBox(width: 12),
-                            Flexible(
-                              child: Text(
-                                'Sửa',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                softWrap: false,
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                       // mobile-barcode-print-teal-v2: preserve action value = barcode.
                       const PopupMenuItem<String>(
                         value: 'barcode',
@@ -503,7 +493,8 @@ class VlxdMobileProductsView extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: TextFormField(
+                      initialValue: c.query,
                       key: const ValueKey('mobile-catalog-search'),
                       onChanged: (query) {
                         c.query = query;
@@ -531,7 +522,7 @@ class VlxdMobileProductsView extends StatelessWidget {
                   const SizedBox(width: 4),
                   IconButton(
                     tooltip: 'Lọc danh mục, quy cách, trạng thái',
-                    onPressed: () => _filters(context, c),
+                    onPressed: () => showFilters(context, c),
                     style: IconButton.styleFrom(
                       backgroundColor: const Color(0xFFF0F3F8),
                       foregroundColor: const Color(0xFF344760),
@@ -539,6 +530,7 @@ class VlxdMobileProductsView extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.tune, size: 23),
                   ),
+                  _catalogTools(context, c),
                 ],
               ),
               const SizedBox(height: 6),

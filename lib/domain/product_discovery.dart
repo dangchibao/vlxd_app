@@ -26,9 +26,11 @@ class ProductDiscovery {
         (match) => '${match[1]} ${match[2]!.toLowerCase()}',
       );
 
-  /// A category *suggestion*, not authoritative product metadata. Do not
-  /// silently persist it or use it as a reason to merge product identities.
+  /// Use the store's category when present; legacy records keep the suggestion.
   static String suggestedCategory(Product product) {
+    if (product.categoryLabel.trim().isNotEmpty) {
+      return product.categoryLabel.trim();
+    }
     final text = normalize('${product.name} ${product.note}');
     final spec = normalizeSpecification(product.size);
     if (text.contains('keo dan gach') ||
@@ -71,7 +73,7 @@ class ProductDiscovery {
     if (needle.isEmpty) return true;
     final searchable = normalizeSpecification(
       '${product.code} ${product.name} ${product.size} '
-      '${product.supplier} ${product.unit} ${product.note}',
+      '${product.supplier} ${product.unit} ${product.note} ${product.categoryLabel}',
     );
     if (searchable.contains(needle)) return true;
     final words = needle.split(' ').where((word) => word.isNotEmpty);

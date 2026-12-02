@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../domain/admin_epoch.dart';
+
 class OfflineCheckoutLine {
   final String productId;
   final int area;
@@ -45,11 +47,13 @@ class OfflineCheckoutLine {
 }
 
 class OfflineCheckoutCommand {
+  final int adminEpoch;
   final String requestId;
   final String actorId;
   final String customerId;
   final List<OfflineCheckoutLine> lines;
   final int paid;
+  final String? paymentMethod;
   final int ship;
   final int discount;
   final bool hold;
@@ -57,11 +61,13 @@ class OfflineCheckoutCommand {
   final DateTime createdAt;
 
   const OfflineCheckoutCommand({
+    this.adminEpoch = 0,
     required this.requestId,
     required this.actorId,
     required this.customerId,
     required this.lines,
     required this.paid,
+    this.paymentMethod,
     required this.ship,
     this.discount = 0,
     required this.hold,
@@ -71,11 +77,13 @@ class OfflineCheckoutCommand {
 
   Map<String, dynamic> toJson() => {
     'version': 1,
+    if (adminEpoch != 0) 'adminEpoch': adminEpoch,
     'requestId': requestId,
     'actorId': actorId,
     'customerId': customerId,
     'lines': lines.map((line) => line.toJson()).toList(),
     'paid': paid,
+    if (paymentMethod != null) 'paymentMethod': paymentMethod,
     'ship': ship,
     if (discount > 0) 'discount': discount,
     'hold': hold,
@@ -93,6 +101,7 @@ class OfflineCheckoutCommand {
     }
 
     return OfflineCheckoutCommand(
+      adminEpoch: parseAdminEpoch(json['adminEpoch']),
       requestId: json['requestId'] as String,
       actorId: json['actorId'] as String,
       customerId: json['customerId'] as String,
@@ -104,6 +113,7 @@ class OfflineCheckoutCommand {
           )
           .toList(),
       paid: json['paid'] as int,
+      paymentMethod: json['paymentMethod'] as String?,
       ship: json['ship'] as int,
       discount: json['discount'] as int? ?? 0,
       hold: json['hold'] as bool,

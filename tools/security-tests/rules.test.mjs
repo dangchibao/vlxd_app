@@ -33,6 +33,90 @@ function commit(firestore, uid, mutationId, records, revision = 1, storeId = 'ba
 }
 const product = {id:'P1',code:'P1',name:'Prime',size:'60×60',supplier:'Prime',price:240000,ratio:14400,minimum:0,active:true,images:[],lots:[]};
 
+test('linked receipts only reference supplier profiles in their own store', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    for (const [store, id] of [['bay-hai','vendor-bay'], ['hai-soc','vendor-hai']]) {
+      await setDoc(doc(context.firestore(), `stores/${store}/businessEntries/${id}`),
+        {value:{id,kind:'supplierProfile'}});
+    }
+  });
+  const move = {id:'receipt',actor:'sales',area:10000,product:'P1',type:'Nhập kho'};
+  for (const supplierId of ['vendor-hai', 'vendor-missing']) {
+    await assertFails(commit(db('sales'), 'sales', 'bad-supplier', [
+      ['stockMoves', {...move,supplierId,supplierName:'NCC mẫu'}],
+    ]));
+  }
+  await assertSucceeds(commit(db('sales'), 'sales', 'legacy-stock', [['stockMoves', move]]));
+  await assertSucceeds(commit(db('sales'), 'sales', 'linked-stock', [
+    ['stockMoves', {...move,id:'receipt-linked',supplierId:'vendor-bay',supplierName:'NCC mẫu'}],
+  ], 2));
+  const entry = {actor:'owner',label:'NCC mẫu',date:'2026-11-27',note:'',at:'2026-11-27T00:00:00Z'};
+  await assertSucceeds(commit(db('owner'), 'owner', 'linked-purchase', [
+    ['products', product],
+    ['stockMoves', {...move,actor:'owner',id:'purchase',supplierId:'vendor-bay',supplierName:'NCC mẫu'}],
+    ['businessEntries', {...entry,id:'bill',ref:'purchase',kind:'supplierBill',amount:100000,method:'none',supplierId:'vendor-bay'}],
+    ['businessEntries', {...entry,id:'pay',ref:'bill',kind:'supplierPay',amount:30000,method:'cash'}],
+  ], 3));
+});
+
+test('VLXD 16: ledger roles, compensation and product group are additive', async () => {
+  const entry = (id, kind, changes = {}) => ({
+    id, kind, ref: '', label: 'Chứng từ mẫu', amount: 0, method: 'none',
+    note: '', date: '2026-11-27', actor: 'owner', at: '2026-11-27T00:00:00Z', ...changes,
+  });
+  const transfer = entry('transfer', 'fundTransfer', {amount: 100000, method: 'cash'});
+  await assertSucceeds(commit(db('owner'), 'owner', 'setup', [
+    ['products', product], ['businessEntries', transfer],
+    ['businessEntries', entry('profile', 'supplierProfile', {
+      ref: 'profile', details: {code: 'NCC-1', phone: '', contact: '', address: '', active: true},
+    })],
+  ]));
+  await assertFails(commit(db('sales'), 'sales', 'staff-fund', [
+    ['businessEntries', {...transfer, id: 'denied', actor: 'sales'}],
+  ], 2));
+  await assertFails(commit(db('owner'), 'owner', 'bad-undo', [
+    ['businessEntries', entry('bad', 'financeReverse', {ref: transfer.id, amount: 80000, method: 'cash', note: 'Điều chỉnh sai số'})],
+  ], 2));
+  await assertSucceeds(commit(db('owner'), 'owner', 'new-group', [
+    ['businessEntries', entry('group', 'productGroup', {ref: product.id, note: 'Gạch ốp'})],
+    ['businessEntries', entry('reverse', 'financeReverse', {ref: transfer.id, amount: transfer.amount, method: transfer.method, note: 'Đính chính giao dịch nhầm'})],
+  ], 2));
+  await assertSucceeds(commit(db('sales'), 'sales', 'legacy-product', [
+    ['products', {...product, price: 245000}],
+  ], 3));
+  const group = await assertSucceeds(getDoc(doc(db('sales'), `${path}/businessEntries/group`)));
+  if (group.data()?.value.note !== 'Gạch ốp') throw Error('Legacy update lost group metadata');
+});
+
+test('VLXD 16: supplier return requires same-store linked movement and stock update', async () => {
+  await env.withSecurityRulesDisabled(async c => {
+    await setDoc(doc(c.firestore(), 'stores/hai-soc/members/owner'), {role:'owner',active:true,displayName:'owner',mustChangePassword:false});
+  });
+  const stamp = {actor: 'owner', at: '2026-11-27T00:00:00Z'};
+  const base = {...stamp, label: 'Phiếu nhập mẫu', date: '2026-11-27', note: 'Phiếu kiểm thử'};
+  for(const store of ['bay-hai','hai-soc']){
+    const stocked = {...product, unit: 'm²', lots: [{id:'lot1',area:10000,reserved:0,cost:100000,date:stamp.at,initialArea:10000}]};
+    const bill = {...base,id:'bill1',kind:'supplierBill',ref:'receipt1',amount:100000,method:'none'};
+    const receipt = {...stamp,id:'receipt1',type:'Nhập kho',product:'P1',productId:'P1',lot:'lot1',area:10000,cost:100000};
+    await assertSucceeds(commit(db('owner'),'owner','receive',[
+      ['products',stocked],['stockMoves',receipt],['businessEntries',bill],
+    ],1,store));
+    const returned = {...base,id:'return1',kind:'supplierReturn',ref:bill.id,amount:30000,method:'none',
+      details:{receiptId:receipt.id,productId:'P1',lotId:'lot1',quantity:3000,credit:30000,refund:0,unitCost:100000,unit:'m²'}};
+    const move = {...receipt,id:returned.id,type:'Trả nhà cung cấp',area:-3000,receiptId:receipt.id};
+    const remain = {...stocked,lots:[{...stocked.lots[0],area:7000}]};
+    await assertFails(commit(db('owner'),'owner','missing-move',[
+      ['products',remain],['businessEntries',returned],
+    ],2,store));
+    await assertFails(commit(db('owner'),'owner','wrong-move',[
+      ['products',remain],['stockMoves',{...move,area:-5000}],['businessEntries',returned],
+    ],2,store));
+    await assertSucceeds(commit(db('owner'),'owner','correct-move',[
+      ['products',remain],['stockMoves',move],['businessEntries',returned],
+    ],2,store));
+  }
+});
+
 test('store memberships isolate reads, writes and granting roles', async () => {
   await env.withSecurityRulesDisabled(async c => {
     await setDoc(doc(c.firestore(),'stores/hai-soc/members/hai-owner'), {role:'owner',active:true,displayName:'Hai Sóc owner',mustChangePassword:false});

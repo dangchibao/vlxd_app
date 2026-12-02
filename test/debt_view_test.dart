@@ -91,7 +91,7 @@ void main() {
     c.navigate(5);
     await tester.pumpWidget(const BayHaiApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Lương nhân viên'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Nhân viên'));
     await tester.pumpAndSettle();
 
     expect(find.text('Tạo kỳ lương'), findsOneWidget);
@@ -150,6 +150,15 @@ void main() {
         find.textContaining('Phí giao hàng đã tính: 50.000 đ'),
         findsOneWidget,
       );
+      final amount = find.widgetWithText(TextField, 'Số tiền khách trả (đ)');
+      await tester.enterText(amount, '1.5');
+      await tester.tap(find.text('Xác nhận đã thu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nhập số tiền nguyên lớn hơn 0.'), findsOneWidget);
+      expect(c.data.debt('KH001'), 50000);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.enterText(amount, '50.000');
       await tester.tap(find.text('Xác nhận đã thu'));
       await tester.pumpAndSettle();
       expect(c.data.debt('KH001'), 0);

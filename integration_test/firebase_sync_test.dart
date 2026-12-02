@@ -21,10 +21,17 @@ import 'package:vlxd_app/data/sync/offline_checkout_command.dart';
 import 'package:vlxd_app/data/sync/offline_book_operation.dart';
 import 'package:vlxd_app/data/sync/outbox_repository.dart';
 import 'package:vlxd_app/data/sync/sync_engine.dart';
+import 'package:vlxd_app/domain/admin_epoch.dart';
 import 'package:vlxd_app/domain/shop.dart';
 
 // Chỉ sử dụng Firebase Emulator.
 // Tuyệt đối không import FirebaseOptions production.
+const emulatorFirestorePort = int.fromEnvironment(
+  'TEST_FIRESTORE_PORT',
+  defaultValue: 8080,
+);
+const emulatorAuthPort = int.fromEnvironment('TEST_AUTH_PORT', defaultValue: 9099);
+
 const options = FirebaseOptions(
   apiKey: 'emulator-only-api-key',
   appId: '1:123:web:emulator',
@@ -39,7 +46,7 @@ Future<void> provision(String uid, String role) async {
   try {
     final request = await client.patchUrl(
       Uri.parse(
-        'http://127.0.0.1:8080/v1/projects/'
+        'http://127.0.0.1:$emulatorFirestorePort/v1/projects/'
         'demo-vlxd-tests/databases/(default)/documents/users/$uid',
       ),
     );
@@ -72,6 +79,43 @@ Future<void> provision(String uid, String role) async {
   }
 }
 
+Future<void> adminDeleteCustomer(String id, Json meta) async {
+  const database = 'projects/demo-vlxd-tests/databases/(default)';
+  final client = HttpClient();
+  try {
+    final request = await client.postUrl(
+      Uri.parse('http://127.0.0.1:$emulatorFirestorePort/v1/$database/documents:commit'),
+    );
+    request.headers.set('Authorization', 'Bearer owner');
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode({
+      'writes': [
+        {
+          'delete': '$database/documents/stores/bay-hai/customers/$id',
+          'currentDocument': {'exists': true},
+        },
+        {
+          'update': {
+            'name': '$database/documents/stores/bay-hai/meta/state',
+            'fields': {
+              'revision': {'integerValue': '${(meta['revision'] as int) + 1}'},
+              'adminEpoch': {
+                'integerValue': '${((meta['adminEpoch'] as int?) ?? 0) + 1}',
+              },
+            },
+          },
+          'updateMask': {'fieldPaths': ['revision', 'adminEpoch']},
+        },
+      ],
+    }));
+    final response = await request.close();
+    await response.drain<void>();
+    expect(response.statusCode, 200);
+  } finally {
+    client.close();
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -88,8 +132,8 @@ void main() {
     final authA = FirebaseAuth.instanceFor(app: first);
     final authB = FirebaseAuth.instanceFor(app: second);
 
-    await authA.useAuthEmulator('127.0.0.1', 9099);
-    await authB.useAuthEmulator('127.0.0.1', 9099);
+    await authA.useAuthEmulator('127.0.0.1', emulatorAuthPort);
+    await authB.useAuthEmulator('127.0.0.1', emulatorAuthPort);
 
     // 2. Tạo tài khoản thử nghiệm.
     final suffix = DateTime.now().microsecondsSinceEpoch;
@@ -118,8 +162,8 @@ void main() {
     final dbA = FirebaseFirestore.instanceFor(app: first);
     final dbB = FirebaseFirestore.instanceFor(app: second);
 
-    dbA.useFirestoreEmulator('127.0.0.1', 8080);
-    dbB.useFirestoreEmulator('127.0.0.1', 8080);
+    dbA.useFirestoreEmulator('127.0.0.1', emulatorFirestorePort);
+    dbB.useFirestoreEmulator('127.0.0.1', emulatorFirestorePort);
 
     final repoA = FirestoreRepository(dbA);
     final repoB = FirestoreRepository(dbB);
@@ -133,7 +177,7 @@ void main() {
         Product(
           id: productId,
           code: productId,
-          name: 'Gạch test',
+          name: 'Gạch test $suffix',
           size: '60×60',
           supplier: 'Prime',
           price: 240000,
@@ -148,7 +192,7 @@ void main() {
           Product(
             id: 'CACHE-$suffix-$i',
             code: 'CACHE-$suffix-$i',
-            name: 'Hàng đo đồng bộ $i',
+            name: 'Hàng đo đồng bộ $suffix $i',
             size: '',
             supplier: '',
             price: 1000,
@@ -318,6 +362,7 @@ void main() {
       const discount = 25000;
       const ship = 50000;
       final command = OfflineCheckoutCommand(
+        adminEpoch: (await repoB.load()).adminEpoch,
         requestId: requestId,
         actorId: userB.uid,
         customerId: customerId,
@@ -395,6 +440,7 @@ void main() {
       expect(order['total'], checkoutTotal - discount + ship);
       expect(updatedData.debt(customerId), ship);
       final payment = OfflineBookOperation(
+        adminEpoch: (await repoB.load()).adminEpoch,
         type: OfflineBookOperation.payment,
         id: 'pay-$suffix',
         actorId: userB.uid,
@@ -403,6 +449,7 @@ void main() {
         expectedCollected: checkoutTotal - discount,
       );
       final receipt = OfflineBookOperation(
+        adminEpoch: (await repoB.load()).adminEpoch,
         type: OfflineBookOperation.receipt,
         id: 'receive-$suffix',
         actorId: userB.uid,
@@ -451,7 +498,7 @@ void main() {
         Product(
           id: lastProduct,
           code: lastProduct,
-          name: 'Hàng tồn cuối',
+          name: 'Hàng tồn cuối $suffix',
           size: 'm³',
           supplier: 'Emulator',
           price: 100000,
@@ -550,7 +597,7 @@ void main() {
     // Đăng nhập với vai trò sales.
     await session.signIn(userB.email!, 'Emulator-only-12345');
 
-    await waitUntil(() => shop.actor?.id == userB.uid && !shop.syncing);
+    await waitUntil(() => shop.actor?.id == userB.uid && shop.lastServerSyncAt != null);
 
     expect(shop.actor!.role, Role.sales);
 
@@ -580,7 +627,7 @@ void main() {
       () =>
           !session.mustChangePassword &&
           shop.actor?.id == userB.uid &&
-          !shop.syncing,
+          shop.lastServerSyncAt != null,
     );
 
     // 14. Đăng xuất và dọn tài nguyên.
@@ -597,4 +644,71 @@ void main() {
 
     await second.delete();
   });
+
+  testWidgets('administrative deletion survives offline reconnect and reload', (tester) async {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: options);
+    final app = await Firebase.initializeApp(name: 'admin-reconnect', options: options);
+    final auth = FirebaseAuth.instanceFor(app: app);
+    final firestore = FirebaseFirestore.instanceFor(app: app);
+    final repository = FirestoreRepository(firestore);
+    await auth.useAuthEmulator('127.0.0.1', emulatorAuthPort);
+    firestore.useFirestoreEmulator('127.0.0.1', emulatorFirestorePort);
+    Get.testMode = true;
+
+    try {
+      const password = 'Emulator-only-12345';
+      final suffix = DateTime.now().microsecondsSinceEpoch;
+      final user = (await auth.createUserWithEmailAndPassword(
+        email: 'admin-reconnect-$suffix@example.test', password: password,
+      )).user!;
+      await provision(user.uid, 'owner');
+      final actor = Actor(user.uid, Role.owner);
+      final id = 'IT-C-$suffix';
+      await repository.transact((data, _) {
+        data.customers.add({'id': id, 'name': 'Khách kiểm thử', 'phone': ''});
+      }, actor);
+
+      final shop = Get.put(ShopController(repository, ShopData.empty()));
+      final session = Get.put(SessionController(auth, firestore, shop));
+      bool containsCustomer(ShopData data) => data.customers.any((row) => row['id'] == id);
+      Future<void> waitFor(bool Function() ready) async {
+        final until = DateTime.now().add(const Duration(seconds: 30));
+        while (!ready()) {
+          if (DateTime.now().isAfter(until)) {
+            throw StateError('Không đạt trạng thái: ${session.error} / ${shop.syncError}');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      await waitFor(() => shop.lastServerSyncAt != null && containsCustomer(shop.data));
+      final beforeDelete = (await repository.meta.get(const GetOptions(source: Source.server))).data()!;
+      await firestore.disableNetwork();
+      await session.refreshFromServer();
+      await waitFor(() => shop.showingOfflineSnapshot);
+      final verifiedAt = shop.lastServerSyncAt;
+      await adminDeleteCustomer(id, beforeDelete);
+      expect(shop.lastServerSyncAt, verifiedAt);
+      expect(containsCustomer(shop.data), isTrue);
+      await firestore.enableNetwork();
+      await session.refreshFromServer();
+      await waitFor(() => !shop.showingOfflineSnapshot && !containsCustomer(shop.data));
+      expect(containsCustomer(await FirestoreRepository(firestore).load()), isFalse);
+      await expectLater(
+        repository.transact((data, _) => data.customers.add({
+          'id': id, 'name': 'Stale client', 'phone': '',
+        }), actor, expectedAdminEpoch: (beforeDelete['adminEpoch'] as int?) ?? 0),
+        throwsA(isA<AdminEpochChanged>()),
+      );
+    } finally {
+      await firestore.enableNetwork();
+      if (Get.isRegistered<SessionController>()) {
+        await Get.find<SessionController>().shutdown();
+        await Get.delete<SessionController>(force:true);
+      }
+      if (Get.isRegistered<ShopController>()) await Get.delete<ShopController>(force:true);
+      await auth.signOut();
+      await app.delete();
+    }
+  });
+
 }

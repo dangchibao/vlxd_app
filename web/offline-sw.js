@@ -5,7 +5,7 @@ const cachePrefix = 'vlxd-offline-' + self.registration.scope + '-';
 const cacheName = cachePrefix + self.vlxdOfflineManifest.version;
 const appUrl = file => new URL(file, self.registration.scope).href;
 const appFiles = self.vlxdOfflineManifest.files.map(appUrl);
-const firebaseModules = ['app', 'auth', 'firestore-pipelines'].map(
+const firebaseModules = (self.vlxdOfflineManifest.demoOnly ? [] : ['app', 'auth', 'firestore-pipelines']).map(
   name => 'https://www.gstatic.com/firebasejs/13.1.0/firebase-' + name + '.js',
 );
 const staticFiles = new Set([...appFiles, ...firebaseModules]);
@@ -18,7 +18,7 @@ self.addEventListener('install', event => {
     const resources = [...staticFiles].map(url =>
       new Request(url, { cache: 'reload', credentials: 'omit' }));
     await cache.addAll(resources);
-    await self.skipWaiting();
+    // Let open tabs finish on their current app version.
   })());
 });
 

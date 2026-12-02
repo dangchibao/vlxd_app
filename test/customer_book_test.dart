@@ -15,6 +15,61 @@ Json sell(ShopData d, String id, {int paid = 0}) => d.checkout(
 );
 
 void main() {
+  test(
+    'overpayment stays on its invoice and refunds reopen only its balance',
+    () {
+      final data = ShopData.sample();
+      final paid = sell(data, 'cash-extra', paid: 345600);
+      final unpaid = sell(data, 'other-invoice');
+      (paid['payments'] as List).first['amount'] = 400000;
+
+      expect(ShopData.retainedOverpayment(paid), 54400);
+      expect(ShopData.balanceDue(paid), 0);
+      expect(data.debt('KH001'), 345600);
+
+      paid['refund'] = 70000;
+      expect(ShopData.netCollected(paid), 330000);
+      expect(ShopData.balanceDue(paid), 15600);
+      expect(ShopData.balanceDue(unpaid), 345600);
+      expect(data.debt('KH001'), 361200);
+      data.recordPayment(paid['id'], 15600, 'replace-refunded-cash', clerk);
+      data.recordPayment(paid['id'], 15600, 'replace-refunded-cash', clerk);
+      expect(ShopData.balanceDue(paid), 0);
+      expect(data.debt('KH001'), 345600);
+    },
+  );
+
+  test('full return confirms only the net cash still held', () {
+    final data = ShopData.sample();
+    final order = sell(data, 'partial-refund', paid: 345600);
+    order['refund'] = 50000;
+    expect(
+      () => data.returnSoldOrder(
+        order['id'],
+        'Trả hàng thử',
+        boss,
+        cashWasReturned: false,
+      ),
+      throwsStateError,
+    );
+    data.returnSoldOrder(
+      order['id'],
+      'Trả hàng thử',
+      boss,
+      cashWasReturned: true,
+    );
+    expect(order['refund'], 345600);
+    expect(ShopData.netCollected(order), 0);
+    final voucher = data.audit.firstWhere(
+      (entry) => entry['refundVoucher'] != null,
+    );
+    expect(voucher['id'], startsWith('PC-'));
+    expect(voucher['refundVoucher']['amount'], 295600);
+    expect(voucher['target'], order['id']);
+    expect(ShopData.balanceDue(order), 0);
+    expect(data.debt('KH001'), 0);
+  });
+
   test('Book adjustment cannot recreate debt by lowering valid receipts', () {
     final d = ShopData.sample();
     sell(d, 'paid-order', paid: 345600);

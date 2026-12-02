@@ -1,17 +1,21 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/demo_repository.dart';
+import '../data/firestore_repository.dart';
 import '../data/local/cart_draft_repository.dart';
 import '../data/local/shop_snapshot_cache.dart';
 import '../data/sync/offline_checkout_command.dart';
 import '../data/sync/offline_book_operation.dart';
 import '../data/sync/outbox_repository.dart';
 import '../domain/shop.dart';
+import '../domain/business_ledger.dart';
 import '../domain/unit_rules.dart';
+import '../domain/purchase_history.dart';
 import '../domain/product_discovery.dart';
 
 class ShopController extends GetxController {
@@ -24,8 +28,74 @@ class ShopController extends GetxController {
   bool syncing = false;
   String? syncError;
 
-  StreamSubscription<ShopData>? _subscription;
+  StreamSubscription<Object?>? _subscription;
+  Future<void>? _serverRefresh;
+  bool _refreshAgain = false;
+  bool get refreshing => _serverRefresh != null;
+  DateTime? lastServerSyncAt;
   int _session = 0;
+  Timer? _catalogSupplierTimer;
+  bool _catalogSupplierRunning = false;
+  String? _catalogSupplierFailedPlan;
+  String? catalogSupplierAutoError;
+
+  // Metadata only: never infer a bill, payment or historical receipt link.
+  // Wait for a server snapshot and use the existing revision-checked transaction.
+  void _scheduleCatalogSupplierCodes() {
+    if (repository is! FirestoreRepository || actor?.canAdmin != true ||
+        syncing || showingOfflineSnapshot || syncError != null ||
+        _catalogSupplierRunning || _catalogSupplierTimer != null) {
+      return;
+    }
+    final plan = BusinessLedger.catalogSupplierPlan(data).create;
+    if (plan.isEmpty || jsonEncode(plan) == _catalogSupplierFailedPlan) return;
+    final generation = _session;
+    _catalogSupplierTimer = Timer(const Duration(milliseconds: 600), () {
+      _catalogSupplierTimer = null;
+      if (generation == _session) unawaited(_createMissingCatalogSuppliers());
+    });
+  }
+
+  Future<void> _createMissingCatalogSuppliers() async {
+    if (_catalogSupplierRunning || actor?.canAdmin != true || syncing ||
+        showingOfflineSnapshot || syncError != null) {
+      return;
+    }
+    if (busy || cartEditingLocked) return; // next navigation/commit retries
+    final generation = _session;
+    final current = actor;
+    final epoch = data.adminEpoch;
+    final names = BusinessLedger.catalogSupplierPlan(data).create;
+    if (names.isEmpty) return;
+    _catalogSupplierRunning = true;
+    var progressed = false;
+    try {
+      final outbox = _checkoutOutbox;
+      if (outbox == null || await outbox.hasUnsettledOperations()) return;
+      if (generation != _session || actor != current || data.adminEpoch != epoch ||
+          busy || syncing || showingOfflineSnapshot || syncError != null || cartEditingLocked) {
+        return;
+      }
+      final batch = {for (final name in names.take(5)) name: const Uuid().v4()};
+      final count = await change((d, a) => BusinessLedger.createCatalogSuppliers(d, a, batch));
+      if (generation != _session) return;
+      catalogSupplierAutoError = null;
+      _catalogSupplierFailedPlan = null;
+      progressed = count > 0;
+    } catch (_) {
+      if (generation == _session) {
+        _catalogSupplierFailedPlan = jsonEncode(names);
+        catalogSupplierAutoError = 'Chưa tự tạo được mã NCC. Có thể thử lại trong Thao tác danh mục.';
+      }
+    } finally {
+      _catalogSupplierRunning = false;
+      if (generation == _session) {
+        update();
+        if (progressed) _scheduleCatalogSupplierCodes();
+      }
+    }
+  }
+
 
   OutboxRepository? _checkoutOutbox;
   ShopSnapshotCache? _snapshotCache;
@@ -80,6 +150,11 @@ class ShopController extends GetxController {
   }
 
   void _cartChanged() {
+    if (!_internalCartMutation && !cartEditingLocked &&
+        cart.isEmpty && _requestId.startsWith('quote-')) {
+      _requestId = const Uuid().v4();
+      _resetDraftForm();
+    }
     if (_internalCartMutation ||
         !isLive ||
         actor == null ||
@@ -254,6 +329,7 @@ class ShopController extends GetxController {
   bool get isLive => repository is TransactionalShopRepository;
 
   int page = 0;
+  final _productFilters = <int, ({String query, String group, String category})>{};
   String query = '';
   String group = 'Tất cả';
   String catalogCategory = 'Tất cả';
@@ -280,10 +356,19 @@ class ShopController extends GetxController {
 
   Future<void> connect(Actor user) async {
     final generation = ++_session;
+    _catalogSupplierTimer?.cancel();
+    _catalogSupplierTimer = null;
+    _catalogSupplierFailedPlan = null;
+    catalogSupplierAutoError = null;
     await _subscription?.cancel();
     if (generation != _session) return;
 
+    if (actor?.id != user.id) _clearProductFilters();
     actor = user;
+    _serverRefresh = null;
+    _refreshAgain = false;
+    lastServerSyncAt = null;
+    snapshotAt = null;
     data = ShopData.empty();
     showingOfflineSnapshot = false;
     syncing = true;
@@ -310,48 +395,122 @@ class ShopController extends GetxController {
     }
 
     if (generation != _session) return;
-    _subscription = (repository as TransactionalShopRepository).watch().listen(
-      (next) {
-        if (generation != _session) return;
-        data = next;
-        snapshotAt = DateTime.now();
-        showingOfflineSnapshot = false;
-        syncing = false;
-        syncError = null;
+    final live = repository;
+    if (live is FirestoreRepository) {
+      _subscription = live.watchServer().listen(
+        (confirmed) {
+          if (generation != _session) return;
+          if (confirmed) {
+            unawaited(refreshFromServer(recheckIfRunning: true));
+          } else if (snapshotAt != null) {
+            markServerUnconfirmed();
+          }
+        },
+        onError: (Object _) {
+          if (generation == _session) markServerUnconfirmed();
+        },
+      );
+      unawaited(refreshFromServer());
+    } else {
+      _subscription = (live as TransactionalShopRepository).watch().listen(
+        (next) {
+          if (generation == _session) _applyServerSnapshot(user, next);
+        },
+        onError: (Object _) {
+          if (generation == _session) markServerUnconfirmed();
+        },
+      );
+    }
+  }
+
+  void markServerUnconfirmed() {
+    if (actor == null) return;
+    showingOfflineSnapshot = snapshotAt != null;
+    syncing = false;
+    syncError = showingOfflineSnapshot
+        ? 'Chưa kết nối được Firebase. Đang xem dữ liệu đã xác nhận lần trước.'
+        : 'Chưa tải được dữ liệu cửa hàng từ Firebase.';
+    update();
+  }
+
+  Future<void> refreshFromServer({bool recheckIfRunning = false}) {
+    final user = actor;
+    if (user == null || repository is! TransactionalShopRepository) {
+      return Future<void>.value();
+    }
+    if (busy || _serverRefresh != null) {
+      _refreshAgain = _refreshAgain || busy || recheckIfRunning;
+      return _serverRefresh ?? Future<void>.value();
+    }
+    final generation = _session;
+    final task = _pullFromServer(user, generation);
+    _serverRefresh = task;
+    update();
+    return task;
+  }
+
+  Future<void> _pullFromServer(Actor user, int generation) async {
+    try {
+      final live = repository;
+      final confirmed = live is FirestoreRepository
+          ? await live.loadConfirmed()
+          : (data: await live.load(), revision: null);
+      if (generation != _session) return;
+      if (busy) {
+        _refreshAgain = true;
+      } else {
+        _applyServerSnapshot(user, confirmed.data, revision: confirmed.revision);
+      }
+    } catch (_) {
+      if (generation == _session) markServerUnconfirmed();
+    } finally {
+      if (generation == _session) {
+        _serverRefresh = null;
         update();
-        // Save only a server-loaded shop snapshot; do not include Outbox.
-        final cache = _snapshotCache;
-        if (cache != null) {
-          unawaited(cache.save(user.id, next).catchError((Object _) {}));
-        }
-      },
-      onError: (Object error) {
-        if (generation != _session) return;
-        syncing = false;
-        if (showingOfflineSnapshot) {
-          syncError =
-              'Mất kết nối Firebase. Đang xem bản lưu trên máy; '
-              'chỉ lưu đơn offline vào SQLite, chưa xác nhận bán thành công.';
-        } else {
-          syncError =
-              'Không tải được dữ liệu cửa hàng từ Firebase. '
-              'Chưa có bản lưu hợp lệ trên máy này.';
-        }
-        update();
-      },
-    );
+        _drainServerRefresh();
+      }
+    }
+  }
+
+  void _drainServerRefresh() {
+    if (!_refreshAgain || busy || refreshing) return;
+    _refreshAgain = false;
+    unawaited(refreshFromServer());
+  }
+
+  void _applyServerSnapshot(Actor user, ShopData next, {int? revision}) {
+    data = next;
+    snapshotAt = lastServerSyncAt = DateTime.now();
+    showingOfflineSnapshot = false;
+    syncing = false;
+    syncError = null;
+    update();
+    _scheduleCatalogSupplierCodes();
+    // Server data only. Outbox and drafts are stored independently.
+    final cache = _snapshotCache;
+    if (cache != null) {
+      unawaited(cache.save(user.id, next, revision: revision).catchError((Object _) {}));
+    }
   }
 
   Future<void> clearSession() async {
     ++_session;
+    _serverRefresh = null;
+    _refreshAgain = false;
+    _catalogSupplierTimer?.cancel();
+    _catalogSupplierTimer = null;
+    _catalogSupplierFailedPlan = null;
+    catalogSupplierAutoError = null;
 
     await _subscription?.cancel();
     _subscription = null;
 
+    _clearProductFilters();
     actor = null;
     data = ShopData.empty();
     showingOfflineSnapshot = false;
     snapshotAt = null;
+    lastServerSyncAt = null;
     _clearCartInternally();
     _cartWriteLocked = false;
     _resetDraftForm();
@@ -411,8 +570,17 @@ class ShopController extends GetxController {
         (catalogCategory == 'Tất cả' ||
             ProductDiscovery.suggestedCategory(p) == catalogCategory) &&
         _matchesCatalogSpecification(p) &&
-        ProductDiscovery.hasText(p, query);
+        (ProductDiscovery.hasText(p, query) || _catalogSupplierMatches(p));
   }).toList();
+
+  bool _catalogSupplierMatches(Product p) {
+    final needle = ShopData.normalizeProductText(query);
+    if (needle.isEmpty) return false;
+    final row = BusinessLedger.catalogSupplier(data, p);
+    if (row == null) return false;
+    final value = ShopData.normalizeProductText('${row['code']} ${row['label']}');
+    return needle.split(' ').every(value.contains);
+  }
 
   List<Product> get visibleProducts => data.products
       .where(
@@ -468,7 +636,9 @@ class ShopController extends GetxController {
 
     try {
       if (repository case final TransactionalShopRepository live) {
-        final commit = await live.transact(operation, current);
+        final commit = live is FirestoreRepository
+            ? await live.transact(operation, current, expectedAdminEpoch: data.adminEpoch)
+            : await live.transact(operation, current);
 
         if (generation != _session) {
           throw StateError(
@@ -491,6 +661,8 @@ class ShopController extends GetxController {
     } finally {
       busy = false;
       update();
+      _scheduleCatalogSupplierCodes();
+      _drainServerRefresh();
     }
   }
 
@@ -499,11 +671,23 @@ class ShopController extends GetxController {
   // ============================================================
 
   void navigate(int index) {
+    if (page == 1 || page == 2) {
+      _productFilters[page] = (query: query, group: group, category: catalogCategory);
+    }
     page = index;
-    query = '';
-    group = 'Tất cả';
-    catalogCategory = 'Tất cả';
+    final saved = _productFilters[index];
+    query = saved?.query ?? '';
+    group = saved?.group ?? 'Tất cả';
+    catalogCategory = saved?.category ?? 'Tất cả';
     update();
+    _scheduleCatalogSupplierCodes();
+  }
+
+  void _clearProductFilters() {
+    _productFilters.clear();
+    query = '';
+    group = catalogCategory = 'Tất cả';
+    catalogStatus = 'Đang bán';
   }
 
   void enterDemo(Role role) {
@@ -521,6 +705,7 @@ class ShopController extends GetxController {
       throw StateError('Đăng xuất qua Firebase Authentication.');
     }
 
+    _clearProductFilters();
     actor = null;
     _clearCartInternally();
     _cartWriteLocked = false;
@@ -532,6 +717,108 @@ class ShopController extends GetxController {
   // ============================================================
   // CART
   // ============================================================
+
+  static String quoteRequestId(String originalQuoteId) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(originalQuoteId)) {
+      throw ArgumentError('Mã báo giá không hợp lệ.');
+    }
+    return 'quote-$originalQuoteId';
+  }
+
+  Future<void> loadQuoteCart(
+    List<CartLine> Function(ShopData data) readLines, {
+    required String quoteId,
+    required String customerId,
+    required int shipping,
+    required int discount,
+  }) async {
+    _ensureCartEditable();
+    final activeActor = actor;
+    if (activeActor == null) throw StateError('Cần đăng nhập.');
+    activeActor.requireAccess();
+    final generation = _session;
+    final id = quoteRequestId(quoteId);
+    if (isLive) {
+      final outbox = _checkoutOutbox;
+      if (outbox == null) throw StateError('Chưa kết nối Outbox của cửa hàng.');
+      if (await outbox.getById(id) != null) {
+        throw StateError('Báo giá đã có đơn trong hàng đợi đồng bộ.');
+      }
+    }
+    if (generation != _session || actor != activeActor) {
+      throw StateError('Phiên đăng nhập đã thay đổi.');
+    }
+    _ensureCartEditable();
+    final lines = readLines(data);
+    if (cart.isNotEmpty || lines.isEmpty) {
+      throw StateError('Cần giỏ trống và báo giá có hàng.');
+    }
+    if (data.orders.any((order) => order['requestId'] == id)) {
+      throw StateError('Báo giá đã chuyển thành đơn bán.');
+    }
+    _requestId = id;
+    draftCustomerId = customerId;
+    draftShippingText = '$shipping';
+    draftDiscountText = discount == 0 ? '' : '$discount';
+    draftPaidText = '';
+    draftHold = false;
+    draftNegativeReason = '';
+    draftFormRevision++;
+    cart.addAll(lines);
+    update();
+  }
+
+  /// Load a new purchase draft from live catalog values. Never writes an order.
+  Future<void> loadPurchaseCart({
+    required String customerId,
+    List<CartLine> Function(ShopData data)? readLines,
+    required bool merge,
+  }) async {
+    _ensureCartEditable();
+    final activeActor = actor;
+    if (activeActor == null) throw StateError('Cần đăng nhập.');
+    activeActor.requireAccess();
+    if (busy) throw StateError('Giỏ đang được xử lý.');
+    final generation = _session;
+    final id = requestId;
+    final previous = cart.toList();
+    final previousCustomer = draftCustomerId;
+    if (isLive) {
+      final outbox = _checkoutOutbox;
+      if (outbox == null) throw StateError('Chưa kết nối Outbox.');
+      if (await outbox.getById(id) != null) {
+        throw StateError('Giỏ đã lưu offline. Mở đơn mới trước.');
+      }
+    }
+    if (generation != _session || actor != activeActor || id != requestId ||
+        previousCustomer != draftCustomerId ||
+        previous.length != cart.length ||
+        Iterable<int>.generate(previous.length).any((i) => previous[i] != cart[i])) {
+      throw StateError('Giỏ hoặc phiên đã đổi. Thử lại.');
+    }
+    _ensureCartEditable();
+    if (busy || (cart.isNotEmpty && !merge)) {
+      throw StateError('Giỏ đang có hàng. Kiểm tra trước khi tiếp tục.');
+    }
+    if (cart.isNotEmpty && draftCustomerId.isNotEmpty && draftCustomerId != customerId) {
+      throw StateError('Giỏ đang thuộc khách khác.');
+    }
+    if (!data.customers.any((row) => row['id'] == customerId && row['active'] != false)) {
+      throw StateError('Khách không còn khả dụng.');
+    }
+    final lines = readLines?.call(data) ?? const <CartLine>[];
+    if (readLines != null && lines.isEmpty) throw StateError('Chọn ít nhất một mặt hàng.');
+    checkReorderStock(data, cart, lines);
+    if (cart.isEmpty) _resetDraftForm();
+    draftCustomerId = customerId;
+    draftFormRevision++;
+    if (lines.isNotEmpty) {
+      cart.addAll(lines);
+    } else {
+      _cartChanged();
+    }
+    navigate(2);
+  }
 
   void addCart(
     Product p,
@@ -594,22 +881,7 @@ class ShopController extends GetxController {
     update();
   }
 
-  int get subtotal {
-    // Round money once per product, as checkout and offline preflight do.
-    final quantities = <String, int>{};
-    for (final line in cart) {
-      quantities.update(
-        line.productId,
-        (n) => n + line.area,
-        ifAbsent: () => line.area,
-      );
-    }
-    return quantities.entries.fold<int>(
-      0,
-      (total, entry) =>
-          total + lineMoney(entry.value, data.product(entry.key).price),
-    );
-  }
+  int get subtotal => cartSubtotal(data, cart);
 
   // ============================================================
   // OFFLINE CHECKOUT - PREPARE
@@ -650,6 +922,7 @@ class ShopController extends GetxController {
   OfflineCheckoutCommand prepareOfflineCheckout({
     required String customerId,
     required int paid,
+    String? paymentMethod,
     required int ship,
     int discount = 0,
     bool hold = false,
@@ -685,6 +958,12 @@ class ShopController extends GetxController {
     }
     if (customerId.isEmpty && (hold || paid < subtotal - discount + ship)) {
       throw ArgumentError('Chọn khách hàng khi giữ đơn hoặc còn phải thu.');
+    }
+    if (customerId.isNotEmpty) {
+      final matches = data.customers.where((row) => row['id'] == customerId);
+      if (matches.isEmpty || matches.first['active'] == false) {
+        throw StateError('Khách không còn khả dụng. Chọn lại khách.');
+      }
     }
 
     final quantities = <String, int>{};
@@ -733,11 +1012,13 @@ class ShopController extends GetxController {
     }
 
     return OfflineCheckoutCommand(
+      adminEpoch: data.adminEpoch,
       requestId: requestId,
       actorId: current.id,
       customerId: customerId,
       lines: lines,
       paid: paid,
+      paymentMethod: paymentMethod,
       ship: ship,
       discount: discount,
       hold: hold,
@@ -761,23 +1042,35 @@ class ShopController extends GetxController {
     required OutboxRepository outbox,
     required String customerId,
     required int paid,
+    String? paymentMethod,
     required int ship,
     int discount = 0,
     bool hold = false,
     String negativeReason = '',
+    OfflineCheckoutCommand? expectedCommand,
   }) async {
     if (busy || _checkoutGuardRunning || _cartWriteLocked) {
       throw StateError('Đang xử lý hoặc đã lưu giao dịch này vào Outbox.');
     }
 
-    final command = prepareOfflineCheckout(
+    final currentCommand = prepareOfflineCheckout(
       customerId: customerId,
       paid: paid,
+      paymentMethod: paymentMethod,
       ship: ship,
       discount: discount,
       hold: hold,
       negativeReason: negativeReason,
     );
+
+    if (expectedCommand != null) {
+      String identity(OfflineCheckoutCommand value) =>
+          jsonEncode(value.toJson()..remove('createdAt'));
+      if (identity(currentCommand) != identity(expectedCommand)) {
+        throw StateError('Giỏ hoặc dữ liệu đã thay đổi; không tự gửi lại giao dịch.');
+      }
+    }
+    final command = expectedCommand ?? currentCommand;
 
     final generation = _session;
     final currentActorId = actor!.id;
@@ -907,6 +1200,7 @@ class ShopController extends GetxController {
   Future<Json> checkout({
     required String customerId,
     required int paid,
+    String? paymentMethod,
     required int ship,
     int discount = 0,
     bool hold = false,
@@ -967,6 +1261,7 @@ class ShopController extends GetxController {
           lines: lines,
           customerId: customerId,
           paid: paid,
+      paymentMethod: paymentMethod,
           ship: ship,
           discount: discount,
           hold: hold,
@@ -994,6 +1289,10 @@ class ShopController extends GetxController {
 
   @override
   void onClose() {
+    ++_session;
+    _serverRefresh = null;
+    _refreshAgain = false;
+    _catalogSupplierTimer?.cancel();
     _subscription?.cancel();
     super.onClose();
   }

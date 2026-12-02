@@ -1,16 +1,6 @@
 part of 'app.dart';
 
-// UUID vẫn là khóa lưu trữ; nhãn cũ phải ổn định khi đổi thứ tự lô.
-// Chỉ khi người quản lý đánh số thì các lô cũ có số 001, 002, ... cố định.
-String _legacyLotCode(Object? id) {
-  final source = id?.toString() ?? '';
-  var hash = 0x811c9dc5;
-  for (final code in source.codeUnits) {
-    hash = ((hash ^ code) * 0x01000193) & 0xffffffff;
-  }
-  return hash.toRadixString(16).toUpperCase().padLeft(8, '0');
-}
-
+// UUID vẫn là khóa lưu trữ; số lô đã cấp không thay đổi.
 List<Json> _visibleInventoryLots(Product product) => product.lots
     .where(
       (lot) =>
@@ -20,6 +10,140 @@ List<Json> _visibleInventoryLots(Product product) => product.lots
     )
     .toList();
 
+String _stockQuantity(num units) => NumberFormat('0.####', 'vi').format(
+  units / 10000,
+);
+
+bool _hasNegativeInventory(Product product) => product.stock < 0 ||
+    product.lots.any((lot) => lot['adminVoided'] != true &&
+        lot['area'] is int && (lot['area'] as int) < 0);
+
+({int value, int unknown}) _inventoryValuation(Iterable<Product> products) {
+  var value = 0;
+  var unknown = 0;
+  for (final product in products) {
+    for (final lot in product.lots) {
+      if (lot['adminVoided'] == true) continue;
+      final units = lot['area'], cost = lot['cost'];
+      if (units == 0) continue;
+      if (units is! int ||
+          units < 0 ||
+          cost is! int ||
+          cost < 0 ||
+          '${lot['id']}'.startsWith('AM-')) {
+        unknown++;
+      } else {
+        value += lineMoney(units, cost);
+      }
+    }
+  }
+  return (value: value, unknown: unknown);
+}
+
+Future<void> _operationsDialog(
+  BuildContext context,
+  String title,
+  Widget body,
+) => safeDialog<void>(
+  context: context,
+  builder: (dialog) => AlertDialog(
+    title: Text(title),
+    content: SizedBox(
+      width: 620,
+      height: (MediaQuery.sizeOf(dialog).height * .55).clamp(180, 520).toDouble(),
+      child: body,
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(dialog),
+        child: const Text('Đóng'),
+      ),
+    ],
+  ),
+);
+
+Future<void> _showStockHistory(
+  BuildContext context,
+  ShopController controller, [
+  Product? product,
+]) {
+  final data = controller.data;
+  final transactions = <({DateTime? at, String title, String description})>[];
+  for (final movement in data.stockMoves) {
+    if (product != null &&
+        !(movement['productId'] == product.id ||
+            (movement['productId'] == null && movement['product'] == product.code))) {
+      continue;
+    }
+    final details = <String>[];
+    final units = movement['area'];
+    if (units is int) {
+      final unit = movement['unit'];
+      details.add('${_stockQuantity(units)}'
+          '${unit is String && unit.isNotEmpty ? ' $unit' : ' (đơn vị gốc)'}');
+    }
+    if (movement['cost'] case final int cost when cost >= 0) {
+      details.add('Giá vốn ${money(cost)}');
+    }
+    transactions.add((
+      at: DateTime.tryParse('${movement['date'] ?? movement['at']}'),
+      title: '${movement['type'] ?? 'Biến động'} • ${movement['product'] ?? ''}',
+      description: details.join(' · '),
+    ));
+  }
+  if (product != null) {
+    for (final entry in data.audit) {
+      if (!['Tạo sản phẩm', 'Sửa sản phẩm'].contains(entry['action'])) continue;
+      final detail = entry['detail'];
+      if (detail is! String) continue;
+      final split = detail.indexOf(' → {');
+      if (split < 0) continue;
+      try {
+        final after = jsonDecode(detail.substring(split + 3));
+        final beforeText = detail.substring(0, split);
+        final before = beforeText == 'Mới' ? null : jsonDecode(beforeText);
+        if (after is! Map || after['id'] != product.id || after['price'] is! int) {
+          continue;
+        }
+        final from = before is Map && before['id'] == product.id
+            ? before['price']
+            : null;
+        final to = after['price'] as int;
+        if (from == to) continue;
+        transactions.add((
+          at: DateTime.tryParse('${entry['at']}'),
+          title: 'Giá bán • ${after['code'] ?? product.code}',
+          description: from is int ? '${money(from)} → ${money(to)}' : money(to),
+        ));
+      } on FormatException {
+        // A legacy audit may contain a human description instead of snapshots.
+      }
+    }
+  }
+  final start = DateTime(1900);
+  transactions.sort((a, b) => (b.at ?? start).compareTo(a.at ?? start));
+  return _operationsDialog(
+    context,
+    product == null ? 'Lịch sử kho' : 'Lịch sử • ${product.code}',
+    transactions.isEmpty
+        ? const Center(child: Text('Chưa có biến động được ghi.'))
+        : ListView.builder(
+            itemCount: transactions.length,
+            itemBuilder: (context, index) {
+              final row = transactions[index];
+              return ListTile(
+                dense: true,
+                title: Text(row.title),
+                subtitle: Text([
+                  if (row.at != null) _accDateDisplay(_accDate(row.at!.toIso8601String())),
+                  if (row.description.isNotEmpty) row.description,
+                ].join(' • ')),
+              );
+            },
+          ),
+  );
+}
+
 String _inventoryLotLabel(Product product, Json lot) {
   final index = product.lots.indexWhere((item) => item['id'] == lot['id']);
   if (index < 0) return 'Lô không xác định';
@@ -28,7 +152,7 @@ String _inventoryLotLabel(Product product, Json lot) {
     return '${product.code} – Lô ${rawNumber.toString().padLeft(3, '0')}';
   }
   // Chưa cấp số: một mã ổn định lấy từ UUID, không phụ thuộc thứ tự list.
-  return '${product.code} – Lô cũ ${_legacyLotCode(lot['id'])}';
+  return readableDocumentCode('LO', lot['id']);
 }
 
 Future<void> hideEmptyInventoryLot(
@@ -177,15 +301,118 @@ class InventoryPage extends StatefulWidget {
 
 class _InventoryPageState extends State<InventoryPage> {
   String query = '';
+  String? stockFilter;
   bool dense = !VlxdDisplayPreferences.instance.comfortableDensity;
+
+  Future<void> _chooseReceiptProduct(
+    BuildContext pageContext,
+    ShopController controller,
+  ) async {
+    var searchText = '';
+    await safeDialog<void>(
+      context: pageContext,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) {
+          final needle = ShopData.normalizeProductText(searchText);
+          final matches = controller.data.products.where((product) =>
+              product.active && !product.deleted && !product.archivedFromLists &&
+              ShopData.normalizeProductText('${product.code} ${product.name}')
+                  .contains(needle)).take(40).toList();
+          return AlertDialog(
+            title: const Text('Chọn hàng nhập kho'),
+            content: SizedBox(
+              width: 440,
+              height: 340,
+              child: Column(
+                children: [
+                  TextField(
+                    autofocus: true,
+                    onChanged: (value) => update(() {
+                      searchText = value;
+                    }),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Mã hoặc tên hàng',
+                    ),
+                  ),
+                  Expanded(
+                    child: matches.isEmpty
+                        ? const Center(child: Text('Không có hàng phù hợp.'))
+                        : ListView.builder(
+                            itemCount: matches.length,
+                            itemBuilder: (context, index) {
+                              final product = matches[index];
+                              return ListTile(
+                                dense: true,
+                                title: Text(product.name),
+                                subtitle: Text(product.code),
+                                onTap: () async {
+                                  final saved = await receiveStock(pageContext, product);
+                                  if (saved && dialog.mounted) Navigator.pop(dialog);
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Đóng')),
+              OutlinedButton.icon(icon: const Icon(Icons.add), label: const Text('Thêm hàng mới'),
+                onPressed: () async {
+                  final saved = await editProduct(pageContext, suggestedName: searchText.trim());
+                  if (saved && dialog.mounted) Navigator.pop(dialog);
+                }),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _stockWork(BuildContext context, ShopController controller) =>
+      safeDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Kiểm kê và hàng hỏng'),
+          content: SizedBox(
+            width: 600,
+            child: SingleChildScrollView(
+              child: BusinessLedgerPanel(
+                controller: controller,
+                section: BusinessLedgerSection.stock,
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Đóng'),
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     final c = Get.find<ShopController>();
     final compact = MediaQuery.sizeOf(context).width < 600;
     final needle = ShopData.normalizeProductText(query);
-    final products = c.data.products.where((p) {
-      if (p.deleted || p.archivedFromLists) return false;
+    final visible = c.data.products.where(
+      (p) => !p.deleted && !p.archivedFromLists,
+    ).toList();
+    final now = DateTime.now();
+    final checks = <String, bool Function(Product)>{
+      'Tồn thấp': (p) => p.active && p.stock >= 0 &&
+          p.minimum > 0 && p.available <= p.minimum,
+      'Tồn lâu': (p) => p.isOld(now),
+      'Tồn âm': _hasNegativeInventory,
+      'Đang giữ': (p) => p.reserved > 0,
+    };
+    final statistics = _inventoryValuation(visible);
+    final products = visible.where((p) {
+      if (checks[stockFilter]?.call(p) == false) return false;
       if (needle.isEmpty) return true;
       final searchable = <String>[
         p.code,
@@ -205,6 +432,63 @@ class _InventoryPageState extends State<InventoryPage> {
         if (!compact)
           hint('Theo dõi tồn thực tế, lượng đang giữ và giá vốn từng lô.'),
         const SizedBox(height: 12),
+        if (_uiWideTable(context))
+          LayoutBuilder(builder: (context, box) {
+            final width = (box.maxWidth - 40) / 6;
+            return Wrap(spacing: 8, runSpacing: 8, children: [
+              SizedBox(width: width, child: _uiMetric('Số mặt hàng', '${visible.length} mặt hàng', Icons.inventory_2_outlined, blue)),
+              SizedBox(width: width, child: _uiMetric('Vốn tồn${statistics.unknown == 0 ? '' : ' đã xác định'}', money(statistics.value), Icons.payments_outlined, VlxdPalette.success)),
+              for (final entry in checks.entries)
+                SizedBox(width: width, child: _uiMetric('${entry.key}${stockFilter == entry.key ? ' ✓' : ''}', '${visible.where(entry.value).length}',
+                  entry.key == 'Đang giữ' ? Icons.lock_outline : Icons.warning_amber_outlined,
+                  stockFilter == entry.key ? blue : VlxdPalette.warning,
+                  onTap: () => setState(() { stockFilter = stockFilter == entry.key ? null : entry.key; }))),
+            ]);
+          })
+        else
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            Chip(label: Text('${visible.length} mặt hàng')),
+            Chip(label: Text('Vốn tồn: ${money(statistics.value)}'
+                '${statistics.unknown == 0 ? '' : ' đã xác định'}')),
+            for (final entry in checks.entries)
+              FilterChip(
+                label: Text('${entry.key}: ${visible.where(entry.value).length}'),
+                selected: stockFilter == entry.key,
+                onSelected: (value) => setState(() {
+                  stockFilter = value ? entry.key : null;
+                }),
+              ),
+          ],
+        ),
+        if (statistics.unknown > 0)
+          hint('${statistics.unknown} lô thiếu giá vốn cần đối chiếu.'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: c.busy ? null : () => _chooseReceiptProduct(context, c),
+              icon: const Icon(Icons.add_box_outlined),
+              label: const Text('Nhập kho'),
+            ),
+            if (c.actor?.canAdmin == true)
+              OutlinedButton.icon(
+                onPressed: c.busy ? null : () => _stockWork(context, c),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Kiểm kê / hỏng'),
+              ),
+            OutlinedButton.icon(
+              onPressed: () => _showStockHistory(context, c),
+              icon: const Icon(Icons.history),
+              label: const Text('Lịch sử kho'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         TextField(
           onChanged: (text) => setState(() => query = text),
           decoration: const InputDecoration(
@@ -232,8 +516,11 @@ class _InventoryPageState extends State<InventoryPage> {
             onSelected: (value) => setState(() => dense = value),
           ),
         ),
+        const SizedBox(height: 10),
+        if (dense && _uiWideTable(context) && products.isNotEmpty)
+          _uiTableHeader(const ['Sản phẩm / SKU', 'Quy cách', 'Tồn thực tế', 'Đang giữ', 'Khả dụng', 'Số lô'], const [6, 3, 3, 2, 3, 2], actionWidth: 150, numeric: const {2, 3, 4, 5}, expandable: true),
         VlxdPagedList<Product>(
-          key: ValueKey('inventory-search-$query-$dense'),
+          key: ValueKey(('inventory-search', query, dense, stockFilter)),
           items: products,
           pageSize: dense ? 20 : 10,
           itemBuilder: (p) => dense
@@ -249,6 +536,11 @@ class _InventoryPageState extends State<InventoryPage> {
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            IconButton.outlined(
+                              tooltip: 'Lịch sử giá và kho',
+                              onPressed: () => _showStockHistory(context, c, p),
+                              icon: const Icon(Icons.history),
+                            ),
                             titleText(
                               '${p.name} ${p.size}',
                               size: dense ? 16 : 18,
@@ -390,48 +682,6 @@ class _InventoryPageState extends State<InventoryPage> {
                   ),
                 ),
         ),
-        if (c.data.stockMoves.isNotEmpty && compact)
-          panel(
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: EdgeInsets.zero,
-              title: Text(
-                'Biến động gần đây (${c.data.stockMoves.length})',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              children: [
-                for (final m in c.data.stockMoves.take(20))
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${m['type']} • ${m['product']}'),
-                    subtitle: Text(
-                      '${day(m['at'])} • ${area(m['area'])} ${c.data.products.where((p) => p.code == m['product']).firstOrNull?.unit ?? 'm²'}',
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (c.data.stockMoves.isNotEmpty && !compact)
-          panel(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                titleText('Biến động gần đây', size: 18),
-                ...c.data.stockMoves
-                    .take(20)
-                    .map(
-                      (m) => ListTile(
-                        title: Text('${m['type']} • ${m['product']}'),
-                        subtitle: Text(day(m['at'])),
-                        trailing: Text(
-                          '${area(m['area'])} ${c.data.products.where((p) => p.code == m['product']).firstOrNull?.unit ?? 'm²'}',
-                        ),
-                      ),
-                    ),
-              ],
-            ),
-          ),
       ],
     );
   }
@@ -446,6 +696,13 @@ class _InventoryPageState extends State<InventoryPage> {
   ) {
     final lots = _visibleInventoryLots(p);
     final status = productAvailability(p);
+    final wide = _uiWideTable(context);
+    final quickActions = Wrap(spacing: 2, children: [
+      IconButton.outlined(tooltip: 'Nhập hàng', onPressed: c.busy ? null : () => receiveStock(context, p), icon: const Icon(Icons.add_box_outlined, size: 19)),
+      IconButton.outlined(tooltip: 'Kiểm kê / ảnh kho', onPressed: c.busy ? null : () => inspectStock(context, p), icon: const Icon(Icons.fact_check_outlined, size: 19)),
+      IconButton(tooltip: 'Lịch sử giá và kho', onPressed: () => _showStockHistory(context, c, p), icon: const Icon(Icons.history, size: 19)),
+    ]);
+
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
       elevation: 0,
@@ -455,15 +712,22 @@ class _InventoryPageState extends State<InventoryPage> {
       ),
       child: ExpansionTile(
         key: PageStorageKey('inventory-compact-${p.id}'),
-        tilePadding: const EdgeInsets.fromLTRB(12, 2, 6, 2),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        title: Text(
+        title: wide ? _uiColumns([
+          _uiCell('${p.name} ${p.size}\nSKU: ${p.code}', strong: true),
+          _uiCell('${p.size} / ${p.unit}'),
+          _uiCell('${area(p.stock)} ${p.unit}', numeric: true),
+          _uiCell('${area(p.reserved)} ${p.unit}', numeric: true),
+          _uiCell('${area(p.available)} ${p.unit}\n$status', color: status == 'Còn hàng' ? VlxdPalette.success : VlxdPalette.warning, strong: true, numeric: true),
+          _uiCell('${lots.length} lô', numeric: true),
+        ], const [6, 3, 3, 2, 3, 2], actions: quickActions, actionWidth: 150) : Text(
           '${p.name} ${p.size}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
         ),
-        subtitle: Column(
+        subtitle: wide ? null : Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -479,34 +743,9 @@ class _InventoryPageState extends State<InventoryPage> {
               ),
             ),
             const SizedBox(height: 2),
-            Row(
-              children: [
-                IconButton.outlined(
-                  tooltip: 'Nhập hàng',
-                  onPressed: c.busy ? null : () => receiveStock(context, p),
-                  icon: const Icon(Icons.add_box_outlined, size: 19),
-                ),
-                const SizedBox(width: 6),
-                IconButton.outlined(
-                  tooltip: 'Kiểm kê / ảnh kho',
-                  onPressed: c.busy ? null : () => inspectStock(context, p),
-                  icon: const Icon(Icons.fact_check_outlined, size: 19),
-                ),
-                const SizedBox(width: 8),
-                if (lots.isNotEmpty)
-                  Flexible(
-                    child: Text(
-                      '${lots.length} lô',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [quickActions,
+              if (lots.isNotEmpty) hint('${lots.length} lô'),
+            ]),
           ],
         ),
         children: [
@@ -516,7 +755,7 @@ class _InventoryPageState extends State<InventoryPage> {
             children: [
               // Three stats across on desktop; 2 columns / wrapped on mobile.
               // These are display-only, calculated from the existing product model.
-              LayoutBuilder(
+              if (!wide) LayoutBuilder(
                 builder: (context, constraints) {
                   final columns = constraints.maxWidth >= 660
                       ? 3
@@ -576,15 +815,29 @@ class _InventoryPageState extends State<InventoryPage> {
                   ),
                 ),
               if (lots.isNotEmpty)
-                ExpansionTile(
+                _uiLotSection(
                   key: PageStorageKey('inventory-lots-compact-${p.id}'),
-                  dense: true,
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: EdgeInsets.zero,
-                  title: Text('Xem ${lots.length} lô hàng'),
+                  wide: wide,
+                  title: 'Xem ${lots.length} lô hàng',
                   children: [
+                    if (wide)
+                      Container(padding: const EdgeInsets.symmetric(vertical: 5), color: const Color(0xFFE6EEF9), child: _uiColumns([
+                        _uiCell('Lô hàng', strong: true), _uiCell('Ngày nhập', strong: true), _uiCell('Tồn lô', strong: true, numeric: true), _uiCell('Giá vốn', strong: true, numeric: true),
+                      ], const [4, 3, 2, 3], actions: const SizedBox.shrink(), actionWidth: 48)),
                     for (final lot in lots)
-                      ListTile(
+                      if (wide)
+                        _uiColumns([
+                          _uiCell(_inventoryLotLabel(p, lot), color: blue, strong: true),
+                          _uiCell(day(lot['date'])),
+                          _uiCell('${area(lot['area'])} ${p.unit}', numeric: true),
+                          _uiCell('Vốn ${money(lot['cost'])}/${p.unit}', numeric: true),
+                        ], const [4, 3, 2, 3], actions: Tooltip(
+                          message: (lot['area'] == 0 && (lot['reserved'] as int? ?? 0) == 0)
+                            ? 'Ẩn lô hết hàng (giữ lịch sử)' : 'Lô đang có tồn hoặc giữ: không thể ẩn',
+                          child: IconButton(icon: const Icon(Icons.visibility_off_outlined, color: Colors.orange),
+                            onPressed: c.busy ? null : () => hideEmptyInventoryLot(context, p, lot)),
+                        ), actionWidth: 48)
+                      else ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(
@@ -691,205 +944,357 @@ class _InventoryPageState extends State<InventoryPage> {
   );
 }
 
-Future<void> receiveStock(BuildContext context, Product p) async {
+Widget _receiptSettlementField({
+  required GlobalKey fieldKey,
+  required String? value,
+  required bool showError,
+  required ValueChanged<String?>? onChanged,
+}) => DropdownButtonFormField<String>(
+  key: fieldKey,
+  initialValue: value,
+  isExpanded: true,
+  forceErrorText: showError && value == null
+      ? 'Vui lòng chọn hình thức thanh toán'
+      : null,
+  decoration: const InputDecoration(
+    labelText: 'Hình thức thanh toán',
+    errorMaxLines: 2,
+  ),
+  items: const [
+    DropdownMenuItem(value: 'untracked', child: Text('Nhập tồn cũ / chỉ ghi kho')),
+    DropdownMenuItem(value: 'full', child: Text('Mua mới · Đã trả đủ')),
+    DropdownMenuItem(value: 'partial', child: Text('Mua mới · Trả một phần')),
+    DropdownMenuItem(value: 'debt', child: Text('Mua mới · Ghi nợ toàn bộ')),
+  ],
+  onChanged: onChanged,
+);
+
+void _revealReceiptSettlement(GlobalKey fieldKey) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final field = fieldKey.currentContext;
+    if (field != null) {
+      Scrollable.ensureVisible(field, duration: const Duration(milliseconds: 180));
+    }
+  });
+}
+
+Widget _receiptTotals({
+  required String baseUnit,
+  required bool byPack,
+  required int quantity,
+  required int cost,
+  required int total,
+  required String? settlement,
+  required int paid,
+}) {
+  final remaining = switch (settlement) {
+    'debt' => money(total),
+    'partial' when paid >= 0 && paid < total => money(total - paid),
+    'partial' => '—',
+    _ => null,
+  };
+  return Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    decoration: BoxDecoration(
+      color: const Color(0xFFE8F2FF),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (byPack) ...[
+          Text('Số lượng quy đổi: ${area(quantity)} $baseUnit'),
+          Text('Giá nhập quy đổi: ${money(cost)}/$baseUnit'),
+          const SizedBox(height: 6),
+        ],
+        Text(
+          'Tổng tiền nhập: ${money(total)}',
+          style: const TextStyle(color: ink, fontWeight: FontWeight.w800),
+        ),
+        if (remaining != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Còn phải trả: $remaining',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+Future<bool> receiveStock(BuildContext context, Product p) async {
   final shop = Get.find<ShopController>();
+  final openedAdminEpoch = shop.data.adminEpoch;
   final operationId = newId();
   var inputUnit = p.packUnit;
   // Không tự sinh lượng nhập hay giá mua từ giá bán.
   final qty = TextEditingController();
   final cost = TextEditingController();
   var date = DateTime.now();
-  await safeDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => AlertDialog(
-        title: const Text('Nhập hàng theo lô'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('${p.name} ${p.size}'),
-                const SizedBox(height: 16),
-                if (p.hasPackConversion) ...[
-                  SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(
-                        value: p.secondaryUnit,
-                        label: Text('Theo ${p.secondaryUnit}'),
-                      ),
-                      ButtonSegment(
-                        value: p.unit,
-                        label: Text('Theo ${p.unit}'),
-                      ),
-                    ],
-                    selected: {inputUnit},
-                    onSelectionChanged: (selected) {
-                      final next = selected.first;
-                      if (next == inputUnit) return;
-                      final oldFactor = p.factorForUnit(inputUnit);
-                      final newFactor = p.factorForUnit(next);
-                      final oldQty = decimal(qty.text);
-                      if (oldQty.isFinite && oldQty > 0) {
-                        qty.text = NumberFormat(
-                          '0.##########',
-                          'vi',
-                        ).format(oldQty * oldFactor / newFactor);
-                      }
-                      // Chỉ quy đổi giá mua nếu người dùng đã thực sự nhập giá.
-                      if (cost.text.trim().isNotEmpty) {
-                        final oldCost = whole(cost.text);
-                        if (oldCost > 0) {
-                          cost.text =
-                              '${(oldCost * newFactor / oldFactor).round()}';
+  final canSettle = shop.actor?.canAdmin == true;
+  String? settlement = canSettle ? null : 'untracked';
+  final settlementKey = GlobalKey();
+  var settlementSubmitted = false;
+  var method = 'cash';
+  final resolvedSupplier = BusinessLedger.catalogSupplier(shop.data, p);
+  Json? selectedSupplier = resolvedSupplier?['active'] == true ? resolvedSupplier : null;
+  final paid = TextEditingController();
+  var saving = false;
+  String? saveError;
+  try {
+    final saved = await safeDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => _SaveDialog(
+          saving: saving, error: saveError,
+          title: const Text('Nhập hàng theo lô'),
+          content: SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: _uiFormChildren([
+                  Text('${p.name} ${p.size}'),
+                  const SizedBox(height: 16),
+                  if (p.hasPackConversion) ...[
+                    SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: p.secondaryUnit,
+                          label: Text('Theo ${p.secondaryUnit}'),
+                        ),
+                        ButtonSegment(
+                          value: p.unit,
+                          label: Text('Theo ${p.unit}'),
+                        ),
+                      ],
+                      selected: {inputUnit},
+                      onSelectionChanged: (selected) {
+                        final next = selected.first;
+                        if (next == inputUnit) return;
+                        final oldFactor = p.factorForUnit(inputUnit);
+                        final newFactor = p.factorForUnit(next);
+                        final oldQty = decimal(qty.text);
+                        if (oldQty.isFinite && oldQty > 0) {
+                          qty.text = NumberFormat(
+                            '0.##########',
+                            'vi',
+                          ).format(oldQty * oldFactor / newFactor);
                         }
+                        // Chỉ quy đổi giá mua nếu người dùng đã thực sự nhập giá.
+                        if (cost.text.trim().isNotEmpty) {
+                          final oldCost = whole(cost.text);
+                          if (oldCost > 0) {
+                            cost.text =
+                                '${(oldCost * newFactor / oldFactor).round()}';
+                          }
+                        }
+                        set(() => inputUnit = next);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  LayoutBuilder(builder: (context, box) {
+                    final quantity = field(qty, 'Số lượng ($inputUnit)', number: true);
+                    final price = field(cost, 'Giá nhập (đ/$inputUnit)', moneyInput: true);
+                    return box.maxWidth >= 410 && MediaQuery.textScalerOf(context).scale(14) <= 16
+                        ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: quantity), const SizedBox(width: 10), Expanded(child: price)])
+                        : Column(children: [quantity, price]);
+                  }),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final selected = await showDatePicker(
+                        context: ctx,
+                        initialDate: date,
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime.now(),
+                      );
+                      if (selected != null) set(() => date = selected);
+                    },
+                    icon: const Icon(Icons.calendar_month),
+                    label: Text(DateFormat('dd/MM/yyyy').format(date)),
+                  ),
+                  _supplierPicker(ctx, shop, selected: selectedSupplier,
+                    legacyName: p.supplier, onChanged: (row) => set(() => selectedSupplier = row)),
+                  if (canSettle) ...[
+                    const SizedBox(height: 12),
+                    _receiptSettlementField(
+                      fieldKey: settlementKey, value: settlement,
+                      showError: settlementSubmitted,
+                      onChanged: (v) => set(() => settlement = v!),
+                    ),
+                    if (settlement != null && settlement != 'untracked') ...[
+                      if (settlement == 'partial')
+                        field(paid, 'Số tiền đã trả (đ)', moneyInput: true),
+                      if (settlement != 'debt')
+                        DropdownButtonFormField<String>(
+                          initialValue: method,
+                          decoration: const InputDecoration(labelText: 'Trả bằng'),
+                          items: const [
+                            DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+                            DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
+                          ],
+                          onChanged: (v) => set(() => method = v!),
+                        ),
+                      if (shop.isLive) hint('Mua mới cần kết nối và đồng bộ xong.'),
+                    ],
+                  ],
+                  ListenableBuilder(
+                    listenable: Listenable.merge([qty, cost, paid]),
+                    builder: (context, _) {
+                      final n = decimal(qty.text);
+                      if (!n.isFinite || n <= 0 || cost.text.trim().isEmpty) {
+                        return const SizedBox.shrink();
                       }
-                      set(() => inputUnit = next);
+                      final price = whole(cost.text);
+                      if (price <= 0) return const Text('Giá nhập phải lớn hơn 0 đ.');
+                      final byPack = p.isSecondaryUnit(inputUnit);
+                      final factor = inputUnitFactor(packRatio: p.ratio, byPack: byPack);
+                      if (factor <= 0 || n * factor < .5) {
+                        return const Text('Số lượng quá nhỏ để ghi nhận.');
+                      }
+                      final amount = baseQuantityFromInput(quantity: n, packRatio: p.ratio, byPack: byPack);
+                      final perBase = baseUnitCostFromInput(enteredUnitCost: price, packRatio: p.ratio, byPack: byPack);
+                      return _receiptTotals(
+                        baseUnit: p.unit, byPack: byPack, quantity: amount,
+                        cost: perBase, total: lineMoney(amount, perBase),
+                        settlement: settlement, paid: whole(paid.text),
+                      );
                     },
                   ),
-                  const SizedBox(height: 12),
-                ],
-                field(qty, 'Số lượng ($inputUnit)', number: true),
-                field(cost, 'Giá mua thực tế đ/$inputUnit', moneyInput: true),
-                const SizedBox(height: 8),
-                ListenableBuilder(
-                  listenable: Listenable.merge([qty, cost]),
-                  builder: (context, _) {
-                    final n = decimal(qty.text);
-                    if (!n.isFinite || n <= 0) {
-                      return const Text(
-                        'Nhập số lượng thực tế để xem dự tính.',
-                      );
-                    }
-                    if (cost.text.trim().isEmpty) {
-                      return const Text(
-                        'Chưa có giá nhập. Hãy điền giá mua thực tế từ nhà cung cấp.',
-                      );
-                    }
-                    final price = whole(cost.text);
-                    if (price <= 0) {
-                      return const Text('Giá nhập phải lớn hơn 0 đ.');
-                    }
-                    final byPack = p.isSecondaryUnit(inputUnit);
-                    final factor = inputUnitFactor(
-                      packRatio: p.ratio,
-                      byPack: byPack,
-                    );
-                    if (factor <= 0 || n * factor < .5) {
-                      return const Text('Số lượng quá nhỏ để ghi nhận.');
-                    }
-                    final amount = baseQuantityFromInput(
-                      quantity: n,
-                      packRatio: p.ratio,
-                      byPack: byPack,
-                    );
-                    final perBase = baseUnitCostFromInput(
-                      enteredUnitCost: price,
-                      packRatio: p.ratio,
-                      byPack: byPack,
-                    );
-                    return Text(
-                      'Quy đổi: ${area(amount)} ${p.unit} • '
-                      'Giá vốn dự kiến: ${money(perBase)}/${p.unit} • '
-                      'Tổng tiền nhập dự kiến: ${money(lineMoney(amount, perBase))}',
-                    );
-                  },
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    final selected = await showDatePicker(
-                      context: ctx,
-                      initialDate: date,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now(),
-                    );
-                    if (selected != null) set(() => date = selected);
-                  },
-                  icon: const Icon(Icons.calendar_month),
-                  label: Text(DateFormat('dd/MM/yyyy').format(date)),
-                ),
-                hint(
-                  'Nhà cung cấp: ${p.supplier}\n${p.hasPackConversion ? conversionHint(p) : 'Nhập số lượng đã tự tính theo ${p.unit}'}',
-                ),
-              ],
+                ]),
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: saving ? null : () async {
+                if (saving) return;
+                FocusScope.of(ctx).unfocus();
+                final mode = settlement;
+                if (mode == null) {
+                  set(() { settlementSubmitted = true; saveError = null; });
+                  _revealReceiptSettlement(settlementKey);
+                  return;
+                }
+                set(() { saving = true; saveError = null; });
+                try {
+                  final n = decimal(qty.text);
+                  if (!n.isFinite || n <= 0) {
+                    throw ArgumentError('Số lượng nhập không hợp lệ.');
+                  }
+                  final byPack = p.isSecondaryUnit(inputUnit);
+                  final units = baseQuantityFromInput(
+                    quantity: n,
+                    packRatio: p.ratio,
+                    byPack: byPack,
+                  );
+                  if (cost.text.trim().isEmpty) {
+                    throw ArgumentError(
+                      'Vui lòng điền giá nhập.',
+                    );
+                  }
+                  final enteredCost = whole(cost.text);
+                  if (enteredCost <= 0) {
+                    throw ArgumentError('Giá nhập phải lớn hơn 0 đ.');
+                  }
+                  final unitCost = baseUnitCostFromInput(
+                    enteredUnitCost: enteredCost,
+                    packRatio: p.ratio,
+                    byPack: byPack,
+                  );
+                  if (unitCost > 1000000000) {
+                    throw ArgumentError('Giá vốn vượt giới hạn cho phép.');
+                  }
+                  final supplierId = selectedSupplier?['id'] as String?;
+                  if (mode != 'untracked') {
+                    if (supplierId == null) throw ArgumentError('Chọn hồ sơ nhà cung cấp cho phiếu mua mới.');
+                    final total = lineMoney(units, unitCost);
+                    final actualPaid = settlement == 'full' ? total :
+                        settlement == 'debt' ? 0 : whole(paid.text);
+                    if (settlement == 'partial' && (actualPaid <= 0 || actualPaid >= total)) {
+                      throw ArgumentError('Số trả một phần phải lớn hơn 0 và nhỏ hơn tổng tiền nhập.');
+                    }
+                    await shop.verifyUnitCorrectionReady();
+                    await shop.change((d, a) {
+                      if (d.adminEpoch != openedAdminEpoch) {
+                        throw StateError('Dữ liệu đã được quản trị thay đổi. Mở lại phiếu nhập.');
+                      }
+                      BusinessLedger.receiveWithSettlement(d, a,
+                        id: operationId, productId: p.id, quantity: units,
+                        unitCost: unitCost, receiptDate: date,
+                        supplierId: supplierId, paid: actualPaid, method: method,
+                        expectedRatio: p.ratio, expectedUnit: p.unit,
+                        expectedSecondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
+                      );
+                    });
+                  } else if (shop.isLive) {
+                    await _queueBookOperation(
+                      shop,
+                      OfflineBookOperation(
+                        adminEpoch: openedAdminEpoch,
+                        type: supplierId == null ? OfflineBookOperation.receipt : OfflineBookOperation.linkedReceipt,
+                        supplierId: supplierId,
+                        id: operationId,
+                        actorId: shop.actor!.id,
+                        target: p.id,
+                        amount: units,
+                        cost: unitCost,
+                        ratio: p.ratio,
+                        unit: p.unit,
+                        secondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
+                        date: date,
+                      ),
+                    );
+                  } else {
+                    await shop.change((d, a) {
+                      if (supplierId != null) {
+                        BusinessLedger.receiveLinkedStock(d, a, id: operationId,
+                            productId: p.id, quantity: units, unitCost: unitCost,
+                            receiptDate: date, supplierId: supplierId);
+                        return;
+                      }
+                      d.receive(
+                        p.id,
+                        units,
+                        unitCost,
+                        date,
+                        a,
+                        'LO-$operationId',
+                      );
+                      d.stockMoves.first['id'] = 'receipt-$operationId';
+                    });
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (error) {
+                  if (ctx.mounted) set(() { saving = false; saveError = _saveErrorText(error); });
+                }
+              },
+              child: Text(
+                saving ? 'Đang lưu…' : 'Nhập hàng',
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => attempt(() async {
-              final n = decimal(qty.text);
-              if (!n.isFinite || n <= 0) {
-                throw ArgumentError('Số lượng nhập không hợp lệ.');
-              }
-              final byPack = p.isSecondaryUnit(inputUnit);
-              final units = baseQuantityFromInput(
-                quantity: n,
-                packRatio: p.ratio,
-                byPack: byPack,
-              );
-              if (cost.text.trim().isEmpty) {
-                throw ArgumentError(
-                  'Chưa nhập giá mua thực tế; không được suy ra từ giá bán.',
-                );
-              }
-              final enteredCost = whole(cost.text);
-              if (enteredCost <= 0) {
-                throw ArgumentError('Giá nhập thực tế phải lớn hơn 0 đ.');
-              }
-              final unitCost = baseUnitCostFromInput(
-                enteredUnitCost: enteredCost,
-                packRatio: p.ratio,
-                byPack: byPack,
-              );
-              if (unitCost > 1000000000) {
-                throw ArgumentError('Giá vốn vượt giới hạn cho phép.');
-              }
-              if (shop.isLive) {
-                await _queueBookOperation(
-                  shop,
-                  OfflineBookOperation(
-                    type: OfflineBookOperation.receipt,
-                    id: operationId,
-                    actorId: shop.actor!.id,
-                    target: p.id,
-                    amount: units,
-                    cost: unitCost,
-                    ratio: p.ratio,
-                    unit: p.unit,
-                    secondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
-                    date: date,
-                  ),
-                );
-              } else {
-                await shop.change(
-                  (d, a) => d.receive(
-                    p.id,
-                    units,
-                    unitCost,
-                    date,
-                    a,
-                    'LO-$operationId',
-                  ),
-                );
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            }),
-            child: Text(
-              shop.isLive ? 'Lưu phiếu nhập chờ đồng bộ' : 'Ghi phiếu nhập',
-            ),
-          ),
-        ],
       ),
-    ),
-  );
-  qty.dispose();
-  cost.dispose();
+    );
+    if (saved == true && context.mounted && !(shop.isLive && settlement == 'untracked')) {
+      _savedNotice(context, 'Đã nhập kho ${p.name}. Phiếu ${readableDocumentCode('PN', 'receipt-$operationId')}.');
+    }
+    return saved == true;
+  } finally {
+    qty.dispose();
+    cost.dispose();
+    paid.dispose();
+  }
 }
 
 Future<void> inspectStock(BuildContext context, Product p) async {
@@ -1070,6 +1475,7 @@ class DeliveriesPage extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       titleText(d['orderId'], size: 20),
+                      Tooltip(message: '${d['id']}', child: Text(readableDocumentCode('GH', d['id']), style: const TextStyle(color: blue, fontWeight: FontWeight.w700))),
                       badge(d['status']),
                     ],
                   ),
@@ -1147,7 +1553,7 @@ Future<void> cancelDeliveryDialog(BuildContext context, Json delivery) async {
   await safeDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text('Hủy chuyến ${delivery['id']}?'),
+      title: Text('Hủy chuyến ${readableDocumentCode('GH', delivery['id'])}?'),
       content: SizedBox(
         width: 420,
         child: TextField(
@@ -1412,7 +1818,7 @@ Future<String?> editCustomer(BuildContext context, {Json? original}) async {
                 ctx,
                 'Khách hàng có thể bị trùng',
                 'Đã có ${existing['name']} • ${existing['phone']} '
-                    '(mã ${existing['id']}). Kiểm tra công nợ trước khi tạo mới. '
+                    '(mã ${readableDocumentCode('KH', existing['id'])}). Kiểm tra công nợ trước khi tạo mới. '
                     'Bạn vẫn muốn lưu hồ sơ riêng?',
               );
               if (!proceed || !ctx.mounted) return;
@@ -1457,6 +1863,7 @@ Future<String?> editCustomer(BuildContext context, {Json? original}) async {
 
 Future<void> collectPayment(BuildContext context, Json o) async {
   final shop = Get.find<ShopController>();
+  final openedAdminEpoch = shop.data.adminEpoch;
   final current = shop.data.orders
       .where((row) => row['id'] == o['id'])
       .firstOrNull;
@@ -1475,6 +1882,7 @@ Future<void> collectPayment(BuildContext context, Json o) async {
   );
 
   final paymentId = newId();
+  String paymentChannel = 'unknown';
 
   await safeDialog<void>(
     context: context,
@@ -1489,10 +1897,20 @@ Future<void> collectPayment(BuildContext context, Json o) async {
               'Tổng đơn: ${money(current['total'])} • Phí giao hàng đã tính: ${money(current['ship'] ?? 0)}',
             ),
             Text(
-              'Đã thu: ${money(ShopData.collected(current))} • Có thể thu: ${money(remaining)}',
+              'Thu ròng: ${money(ShopData.netCollected(current))} • Có thể thu: ${money(remaining)}',
             ),
             const SizedBox(height: 12),
-            field(amount, 'Số tiền khách trả (đ)', moneyInput: true),
+            field(amount, 'Số tiền khách trả (đ)', moneyInput: true, strictMoney: true),
+            DropdownButtonFormField<String>(
+              initialValue: paymentChannel,
+              decoration: const InputDecoration(labelText: 'Phương thức thu'),
+              items: const [
+                DropdownMenuItem(value: 'unknown', child: Text('Chưa phân loại')),
+                DropdownMenuItem(value: 'cash', child: Text('Tiền mặt')),
+                DropdownMenuItem(value: 'bank', child: Text('Chuyển khoản')),
+              ],
+              onChanged: (v) => paymentChannel = v ?? 'unknown',
+            ),
           ],
         ),
       ),
@@ -1503,23 +1921,29 @@ Future<void> collectPayment(BuildContext context, Json o) async {
         ),
         FilledButton(
           onPressed: () => attempt(() async {
-            final paymentAmount = whole(amount.text.replaceAll('.', ''));
+            final paymentAmount = parseWholeVnd(amount.text);
+            if (paymentAmount == null || paymentAmount <= 0) {
+              throw ArgumentError('Nhập số tiền nguyên lớn hơn 0.');
+            }
 
             if (shop.isLive) {
               await _queueBookOperation(
                 shop,
                 OfflineBookOperation(
+                  adminEpoch: openedAdminEpoch,
                   type: OfflineBookOperation.payment,
                   id: paymentId,
                   actorId: shop.actor!.id,
                   target: o['id'] as String,
                   amount: paymentAmount,
+                  paymentMethod: paymentChannel == 'unknown' ? null : paymentChannel,
                   expectedCollected: ShopData.collected(current),
+                  expectedRefund: current['refund'] as int? ?? 0,
                 ),
               );
             } else {
               await shop.change(
-                (d, a) => d.recordPayment(o['id'], paymentAmount, paymentId, a),
+                (d, a) => d.recordPayment(o['id'], paymentAmount, paymentId, a, paymentMethod: paymentChannel == 'unknown' ? null : paymentChannel),
               );
             }
 
@@ -1528,7 +1952,7 @@ Future<void> collectPayment(BuildContext context, Json o) async {
             }
           }),
           child: Text(
-            shop.isLive ? 'Lưu khoản thu chờ đồng bộ' : 'Xác nhận đã thu',
+            shop.isLive ? 'Xác nhận đã thu' : 'Xác nhận đã thu',
           ),
         ),
       ],
@@ -1545,7 +1969,7 @@ Future<void> _queueBookOperation(
   await shop.queueBookOperation(command);
   Get.snackbar(
     'Đã lưu trên thiết bị',
-    'Xem trạng thái trong Đơn chờ đồng bộ ở Bán hàng.',
+    'Giao dịch đang chờ máy chủ xác nhận. Xem trạng thái trong danh sách giao dịch ngoại tuyến.',
   );
   if (Get.isRegistered<AutoSyncCoordinator>()) {
     Get.find<AutoSyncCoordinator>().checkNow().ignore();
@@ -1607,13 +2031,16 @@ List<({String name, String code, int quantity})> bestSellingTiles(
   final names = <String, String>{}, codes = <String, String>{};
   var legacyRow = 0;
   for (final order in orders.where((order) => order['status'] == 'Đã bán')) {
-    for (final line in order['lines'] as List) {
+    for (final line in _reportInvoiceLines(order)) {
+      if (line is! Map || line['area'] is! int || (line['area'] as int) <= 0) {
+        continue;
+      }
       if ((line['unit'] ?? 'm²') != 'm²') continue;
-      final id = (line['productId'] as String? ?? '').trim();
+      final id = '${line['productId'] ?? ''}'.trim();
       // Missing IDs cannot prove two historical rows belong to one product.
       final key = id.isEmpty ? 'legacy:${legacyRow++}' : 'product:$id';
-      names.putIfAbsent(key, () => line['name'] as String);
-      codes.putIfAbsent(key, () => line['code'] as String? ?? '');
+      names.putIfAbsent(key, () => '${line['name'] ?? 'Sản phẩm'}');
+      codes.putIfAbsent(key, () => '${line['code'] ?? ''}');
       quantities.update(
         key,
         (value) => value + (line['area'] as int),
@@ -1642,10 +2069,11 @@ List<({String name, String code, int total})> bestSellingByValue(
   final codes = <String, String>{};
   var legacyRow = 0;
   for (final order in orders.where((o) => o['status'] == 'Đã bán')) {
-    for (final line in order['lines'] as List) {
+    for (final line in _reportInvoiceLines(order)) {
+      if (line is! Map) continue;
       final amount = line['amount'];
       if (amount is! int || amount <= 0) continue;
-      final id = (line['productId'] as String? ?? '').trim();
+      final id = '${line['productId'] ?? ''}'.trim();
       final key = id.isEmpty ? 'legacy:${legacyRow++}' : 'product:$id';
       names.putIfAbsent(key, () => '${line['name'] ?? 'Sản phẩm'}');
       codes.putIfAbsent(key, () => '${line['code'] ?? ''}');
@@ -1667,144 +2095,472 @@ List<({String name, String code, int total})> bestSellingByValue(
   });
 }
 
-class ReportsPage extends StatelessWidget {
+Iterable<Object?> _reportInvoiceLines(Json order) {
+  final lines = order['lines'];
+  return lines is List ? lines : const [];
+}
+
+enum _ReportPeriod {
+  day('Ngày'),
+  week('Tuần'),
+  month('Tháng'),
+  year('Năm'),
+  custom('Tùy chọn');
+
+  const _ReportPeriod(this.label);
+  final String label;
+}
+
+class ReportsPage extends StatefulWidget {
   const ReportsPage({super.key});
+
+  @override
+  State<ReportsPage> createState() => _ReportsPageState();
+}
+
+class _ReportsPageState extends State<ReportsPage> {
+  _ReportPeriod period = _ReportPeriod.month;
+  DateTimeRange? custom;
+
+  DateTimeRange _range() {
+    final clock = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final date = DateTime(clock.year, clock.month, clock.day);
+    final start = switch (period) {
+      _ReportPeriod.day => date,
+      _ReportPeriod.week => date.subtract(Duration(days: date.weekday - 1)),
+      _ReportPeriod.month => DateTime(date.year, date.month),
+      _ReportPeriod.year => DateTime(date.year),
+      _ReportPeriod.custom => custom!.start,
+    };
+    final end = switch (period) {
+      _ReportPeriod.day => date,
+      _ReportPeriod.week => start.add(const Duration(days: 6)),
+      _ReportPeriod.month => DateTime(date.year, date.month + 1, 0),
+      _ReportPeriod.year => DateTime(date.year, 12, 31),
+      _ReportPeriod.custom => custom!.end,
+    };
+    return DateTimeRange(start: start, end: end);
+  }
+
+  Future<void> _select(_ReportPeriod value) async {
+    if (value == _ReportPeriod.custom) {
+      final range = await _uiDateRangePicker(
+        context: context,
+        firstDate: DateTime(2000),
+        lastDate: DateTime(2100),
+        initialDateRange: _range(),
+      );
+      if (!mounted || range == null) return;
+      setState(() {
+        period = value;
+        custom = range;
+      });
+    } else {
+      setState(() => period = value);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = Get.find<ShopController>();
-    final ranked = [...c.data.customers]
-      ..sort((a, b) => c.data.debt(b['id']).compareTo(c.data.debt(a['id'])));
-    final top = bestSellingTiles(c.data.orders);
-    final topByValue = bestSellingByValue(c.data.orders);
+    final range = _range();
+    final data = c.data;
+    final dateText = DateFormat('dd/MM/yyyy');
+    bool includes(Object? value) => BusinessReview.inPeriod(
+      value, range.start, range.end,
+    );
+    final sold = data.orders.where((order) => order['status'] == 'Đã bán' &&
+        includes(order['soldAt'] ?? order['at'])).toList();
+    final review = BusinessReview.calculate(data, range.start, range.end);
+    final valuation = _inventoryValuation(data.products.where((p) => !p.deleted));
+    final stats = review.rows.skip(1).map((row) => row[1]).toList();
+    final receivables = [
+      for (final row in data.customers)
+        if (row['id'] case final String id)
+          (customer: row, amount: data.debt(id)),
+    ].where((row) => row.amount > 0).toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    final currentDebt = receivables.fold<int>(0, (total, row) => total + row.amount);
+    final payable = BusinessLedger.of(data, 'supplierBill').fold<int>(
+      0, (total, entry) => total + BusinessLedger.supplierDue(data, entry),
+    );
+    final salesRanking = bestSellingByValue(sold);
+    final soldIds = {
+      for (final order in sold)
+        for (final line in _reportInvoiceLines(order))
+          if (line is Map && line['productId'] is String) line['productId'],
+    };
+    final unsold = data.products.where((product) => product.active &&
+        !product.deleted && !product.archivedFromLists &&
+        product.stock > 0 && !soldIds.contains(product.id)).toList();
+    unsold.sort((a, b) => a.name.compareTo(b.name));
+    final cashRows = accountingPaymentRows(data).skip(1).where((row) =>
+        row[5] != 'Có' && row[9] != 'fundTransfer' && includes(row[2])).toList();
+    final classifiedCash = cashRows.where((row) => ['cash', 'bank'].contains(row[8]));
+    final unclassifiedCount = cashRows.length - classifiedCash.length;
+    final flowIn = classifiedCash.fold(0, (total, row) =>
+        total + math.max(0, _accInt(row[4])));
+    final flowOut = classifiedCash.fold(0, (total, row) =>
+        total + math.max(0, -_accInt(row[4])));
+    final owner = c.actor?.canAdmin == true;
+    final trim = <({String label, Object? value, bool amount, VoidCallback? tap})>[
+      (label: 'Tiền bán', value: stats[0], amount: true,
+       tap: () => _showReportOrders(context, sold)),
+      (label: 'Số đơn', value: sold.length, amount: false,
+       tap: () => _showReportOrders(context, sold)),
+      if (owner) ...[
+        (label: 'Giá vốn', value: stats[1], amount: true,
+         tap: () => _showReportOrders(context, sold)),
+        (label: 'Lợi nhuận gộp', value: stats[2], amount: true, tap: null),
+        (label: 'Lợi nhuận trước thuế', value: stats.last, amount: true, tap: null),
+        (label: 'Vốn tồn hiện tại', value: valuation.unknown == 0 ? valuation.value : null,
+         amount: true, tap: () => c.navigate(3)),
+        (label: 'Phải thu hiện tại', value: currentDebt, amount: true, tap: () => c.navigate(5)),
+        (label: 'Phải trả NCC hiện tại', value: payable, amount: true, tap: () => c.navigate(5)),
+        (label: 'Thu đã rõ quỹ', value: flowIn, amount: true, tap: null),
+        (label: 'Chi đã rõ quỹ', value: flowOut, amount: true, tap: null),
+      ],
+    ];
     return ListView(
       padding: vlxdPagePadding(context),
       children: [
-        titleText(c.isLive ? 'Báo cáo cửa hàng' : 'Báo cáo từ dữ liệu mẫu'),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 8,
+          children: [
+            titleText('Báo cáo cửa hàng'),
+            Wrap(
+              children: [
+                IconButton(
+                  tooltip: 'Trung tâm cảnh báo',
+                  icon: const Icon(Icons.notifications_outlined),
+                  onPressed: () => showBusinessAlerts(context, c),
+                ),
+                IconButton(
+                  tooltip: 'Đối chiếu giao dịch',
+                  icon: const Icon(Icons.fact_check_outlined),
+                  onPressed: () => _showReconciliation(context, c, range: range),
+                ),
+                if (owner)
+                  IconButton(
+                    tooltip: 'Xuất dữ liệu sao lưu',
+                    icon: const Icon(Icons.download_outlined),
+                    onPressed: () => exportData(context),
+                  ),
+              ],
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
-        hint(
-          'Toàn bộ thời gian • Chưa có bộ lọc ngày/tuần/tháng và lãi lỗ hoàn chỉnh.',
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final option in _ReportPeriod.values)
+              ChoiceChip(
+                label: Text(option.label),
+                selected: option == period,
+                onSelected: (_) => _select(option),
+              ),
+          ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
+        hint('${dateText.format(range.start)} – ${dateText.format(range.end)}'
+             '${c.isLive ? '' : ' • Dữ liệu mẫu'}'),
+        const SizedBox(height: 8),
         LayoutBuilder(
-          builder: (context, reportBox) => Wrap(
-            spacing: 12,
-            runSpacing: 12,
+          builder: (context, box) {
+            const gap = 8.0;
+            final count = box.maxWidth >= 900 ? 4 : box.maxWidth >= 340 ? 2 : 1;
+            final width = (box.maxWidth - (count - 1) * gap) / count;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final item in trim)
+                  SizedBox(
+                    width: width,
+                    child: _uiMetric(item.label,
+                      item.value == null ? 'Cần đối chiếu' : item.amount ? money(item.value as int) : '${item.value}',
+                      item.label == 'Số đơn' ? Icons.receipt_long_outlined : Icons.analytics_outlined,
+                      item.label.contains('Lợi nhuận') ? ((item.value is num && (item.value as num) < 0) ? const Color(0xFFB42318) : VlxdPalette.success) : blue,
+                      onTap: item.tap),
+                  ),
+              ],
+            );
+          },
+        ),
+        if (owner) ...[
+          const SizedBox(height: 8),
+          panel(ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            title: const Text('Chi phí và chất lượng số liệu'),
             children: [
-              SizedBox(
-                width: reportBox.maxWidth >= 850
-                    ? (reportBox.maxWidth - 12) / 2
-                    : reportBox.maxWidth,
-                child: panel(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      titleText('Top 10 sản phẩm bán chạy', size: 18),
-                      hint('Đơn đã bán • Theo giá trị tiền hàng • Mọi đơn vị'),
-                      if (topByValue.isEmpty)
-                        const EmptyState(
-                          'Chưa có sản phẩm đã bán',
-                          'Khi có đơn đã bán, các sản phẩm sẽ hiển thị tại đây.',
-                          Icons.bar_chart,
-                        ),
-                      ...topByValue
-                          .take(10)
-                          .map(
-                            (p) => ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(p.name),
-                              subtitle: p.code.isEmpty
-                                  ? const Text('Dòng cũ chưa có mã sản phẩm')
-                                  : Text(p.code),
-                              trailing: Text(
-                                money(p.total),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                      const Divider(height: 16),
-                      ExpansionTile(
-                        key: const ValueKey('report-tiles-by-area'),
-                        tilePadding: EdgeInsets.zero,
-                        childrenPadding: EdgeInsets.zero,
-                        title: const Text('Xem riêng gạch theo m²'),
-                        subtitle: const Text(
-                          'Chỉ tính những mặt hàng được lưu bằng m²',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                        children: [
-                          if (top.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child: Text(
-                                'Chưa có đơn bán hàng theo m². Doanh số của hàng bao/cái vẫn tính ở danh sách trên.',
-                              ),
-                            ),
-                          ...top
-                              .take(10)
-                              .map(
-                                (p) => ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(p.name),
-                                  subtitle: Text(
-                                    p.code.isEmpty
-                                        ? 'Dòng cũ chưa có mã sản phẩm'
-                                        : p.code,
-                                  ),
-                                  trailing: Text('${area(p.quantity)} m²'),
-                                ),
-                              ),
-                        ],
-                      ),
-                    ],
-                  ),
+              for (final row in review.rows.skip(4).take(review.rows.length - 5))
+                ListTile(
+                  dense: true, contentPadding: EdgeInsets.zero,
+                  title: Text('${row[0]}'),
+                  subtitle: Text(row[1] is int ? money(row[1] as int) : 'Cần đối chiếu'),
                 ),
-              ),
-              SizedBox(
-                width: reportBox.maxWidth >= 850
-                    ? (reportBox.maxWidth - 12) / 2
-                    : reportBox.maxWidth,
-                child: panel(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      titleText('Top 10 khách còn nợ', size: 18),
-                      ...ranked
-                          .where((p) => c.data.debt(p['id']) > 0)
-                          .take(10)
-                          .map(
-                            (p) => ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(p['name']),
-                              trailing: Text(money(c.data.debt(p['id']))),
-                            ),
-                          ),
-                      if (!ranked.any((p) => c.data.debt(p['id']) > 0))
-                        const EmptyState(
-                          'Chưa có công nợ',
-                          'Các khoản còn phải thu sẽ xuất hiện tại đây.',
-                          Icons.account_balance_wallet_outlined,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+              for (final message in review.warnings)
+                Padding(padding: const EdgeInsets.only(bottom: 6), child: hint(message)),
+              if (unclassifiedCount > 0)
+                hint('$unclassifiedCount chứng từ trong kỳ chưa rõ quỹ thu/chi.'),
             ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: () => exportData(context),
-          icon: const Icon(Icons.download_outlined),
-          label: const Text('Xuất dữ liệu sao lưu'),
-        ),
+          )),
+        ],
+        const SizedBox(height: 8),
+        panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          titleText('Mặt hàng bán theo giá trị', size: 18),
+          if (salesRanking.isEmpty) hint('Chưa có hàng bán trong kỳ.'),
+          if (salesRanking.isNotEmpty)
+            _SalesValueBreakdown(ranking: salesRanking, onSelected: (item) =>
+              _showReportOrders(context, sold.where((order) =>
+                _reportInvoiceLines(order).any((line) => line is Map &&
+                  (item.code.isNotEmpty ? line['code'] == item.code : line['name'] == item.name))).toList())),
+        ])),
+        const SizedBox(height: 8),
+        LayoutBuilder(builder: (context, box) {
+          final width = box.maxWidth >= 800 ? (box.maxWidth - 8) / 2 : box.maxWidth;
+          final tiles = bestSellingTiles(sold).take(10).toList();
+          final margins = owner ? BusinessLedger.marginRanking(data,
+            DateFormat('yyyy-MM-dd').format(range.start),
+            DateFormat('yyyy-MM-dd').format(range.end)).skip(1).take(15).toList() : <List<Object?>>[];
+          Widget section(String title, List<Widget> rows) => SizedBox(width: width,
+            child: panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              titleText(title, size: 16),
+              if (rows.isEmpty) hint('Chưa có dữ liệu trong phạm vi này.'),
+              ...rows,
+            ])));
+          return Wrap(spacing: 8, runSpacing: 8, children: [
+            if (owner) section('Lãi gộp theo mặt hàng', [
+              for (final row in margins) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                title: Text('${row[0]}'), trailing: Text(row[3] is int ? money(row[3] as int) : 'Thiếu giá vốn')),
+            ]),
+            section('Có tồn, chưa bán trong kỳ (${unsold.length})', [
+              for (final p in unsold.take(15)) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                title: Text(p.name), subtitle: Text(p.code),
+                trailing: Text('${_stockQuantity(p.stock)} ${p.unit}'), onTap: () => _showStockHistory(context, c, p)),
+              if (unsold.length > 15) TextButton(onPressed: () => c.navigate(3), child: const Text('Xem Kho')),
+            ]),
+            section('Khách còn nợ nhiều nhất (hiện tại)', [
+              for (final row in receivables.take(10)) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                title: Text('${row.customer['name'] ?? 'Khách chưa rõ tên'}'),
+                trailing: Text(money(row.amount)), onTap: () => c.navigate(5)),
+            ]),
+            section('Gạch bán theo m²', [
+              for (final item in tiles) ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                title: Text(item.name), trailing: Text('${_stockQuantity(item.quantity)} m²')),
+            ]),
+          ]);
+        }),
       ],
     );
   }
+}
+
+Future<void> _showReportOrders(BuildContext context, List<Json> orders) {
+  final rows = [...orders]..sort((a, b) =>
+      '${b['soldAt'] ?? b['at']}'.compareTo('${a['soldAt'] ?? a['at']}'));
+  return _operationsDialog(
+    context, 'Chứng từ bán hàng',
+    rows.isEmpty ? const Center(child: Text('Chưa có đơn trong kỳ.')) :
+    ListView.builder(
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final order = rows[index];
+        return ListTile(
+          dense: true,
+          title: Text(_bookDocumentCode('HD', order['id'])),
+          subtitle: Text('${_accDateDisplay(_accDate(order['soldAt'] ?? order['at']))}'
+              ' • ${order['customerName'] ?? 'Khách lẻ'}'),
+          trailing: Text(order['total'] is int ? money(order['total'] as int) : '—'),
+          onTap: () => showOrder(context, order),
+        );
+      },
+    ),
+  );
+}
+
+List<({Json order, List<String> reasons})> _orderReconciliation(
+    ShopData data, {DateTimeRange? range}) {
+  final rows = <({Json order, List<String> reasons})>[];
+  for (final order in data.orders) {
+    if (!['Đã bán', 'Giữ hàng', 'Đã hủy', 'Đã trả hàng'].contains(order['status'])) {
+      continue;
+    }
+    final date = order['soldAt'] ?? order['at'];
+    if (range != null && BusinessReview.documentDay(date) != null &&
+        !BusinessReview.inPeriod(date, range.start, range.end)) {
+      continue;
+    }
+    final reasons = <String>[];
+    final lines = order['lines'];
+    final amount = order['total'];
+    if ((order['status'] == 'Đã bán' || order['status'] == 'Giữ hàng') &&
+        (lines is! List || lines.isEmpty || lines.any((line) =>
+            BusinessReview.lineCost(line) == null))) {
+      reasons.add('Thiếu giá vốn hoặc phân bổ lô');
+    }
+    final payments = order['payments'];
+    if (payments is List && payments.any((row) => row is Map &&
+        row['voided'] != true &&
+        row['amount'] is int && (row['amount'] as int) > 0 &&
+        !['cash', 'bank'].contains(row['method']))) {
+      reasons.add('Khoản thu thiếu phương thức');
+    }
+    final refund = order['refund'];
+    if (refund is int && refund > 0 && '${order['refundMethod'] ?? ''}'.trim().isEmpty) {
+      reasons.add('Khoản hoàn thiếu phương thức');
+    }
+    final subtotal = order['subtotal'], ship = order['ship'] ?? 0;
+    if (BusinessReview.documentDay(date) == null || amount is! int ||
+        subtotal is! int || ship is! int || amount != subtotal + ship) {
+      reasons.add('Ngày hoặc tổng tiền chưa khớp');
+    }
+    if (reasons.isNotEmpty) rows.add((order: order, reasons: reasons));
+  }
+  return rows;
+}
+
+Future<void> _showReconciliation(
+  BuildContext context,
+  ShopController controller, {
+  DateTimeRange? range,
+}) {
+  final data = controller.data;
+  final rows = _orderReconciliation(data, range: range);
+  return _operationsDialog(
+    context,
+    'Đối chiếu giao dịch',
+    ListView(
+      children: [
+        if (controller.actor?.canAdmin == true)
+          for (final label in [('cash', 'Tiền mặt'), ('bank', 'Ngân hàng')])
+            Builder(
+              builder: (context) {
+                final fund = BusinessLedger.fund(data, label.$1);
+                final closes = BusinessLedger.of(data, 'fundClose')
+                    .where((row) => row['method'] == label.$1)
+                    .toList()
+                    ..sort((a, b) => '${b['at']}'.compareTo('${a['at']}'));
+                final close = closes.firstOrNull;
+                final details = close?['details'];
+                final variance = details is Map ? details['variance'] : null;
+                return ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.balance_outlined),
+                  title: Text(label.$2),
+                  subtitle: Text([
+                    if (fund.subtotal == null)
+                      'Chưa có mốc quỹ thực tế'
+                    else
+                      'Theo sổ ${money(fund.subtotal!)} từ mốc gần nhất',
+                    if (variance is int)
+                      '${_accDateDisplay(_accDate(close?['date']))}: '
+                      'chênh lệch lần chốt ${money(variance)}'
+                    else if (close != null)
+                      'Lần chốt trước chưa lưu số đối chiếu',
+                  ].join('\n')),
+                  onTap: () {
+                    Navigator.pop(context);
+                    controller.navigate(10);
+                  },
+                );
+              },
+            ),
+        if (rows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('Chưa thấy chứng từ cần đối chiếu.'),
+          ),
+        for (final row in rows)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.warning_amber_outlined),
+            title: Text(_bookDocumentCode('HD', row.order['id'])),
+            subtitle: Text(row.reasons.join(' · ')),
+            onTap: () => showOrder(context, row.order),
+          ),
+      ],
+    ),
+  );
+}
+
+Future<void> showBusinessAlerts(BuildContext context, ShopController controller) {
+  final data = controller.data;
+  final visible = data.products.where((p) => !p.deleted && !p.archivedFromLists);
+  final low = visible.where((p) => p.active && p.minimum > 0 && p.available >= 0 &&
+      p.available <= p.minimum).length;
+  final negative = visible.where((p) =>
+      _hasNegativeInventory(p) || p.available < 0).length;
+  final old = visible.where((p) => p.isOld(DateTime.now())).length;
+  final late = BusinessLedger.overdue(data).length;
+  final documents = _orderReconciliation(data).length;
+  final outbox = Get.isRegistered<OutboxRepository>()
+      ? Get.find<OutboxRepository>() : null;
+  final actor = controller.actor;
+  final failures = outbox == null || actor == null
+      ? Stream<int>.value(0)
+      : outbox.db.select(outbox.db.pendingOperations).watch().map((rows) =>
+          rows.where((row) => row.status == 'failed' &&
+              offlineOperationOwner(row) == actor.id).length).distinct();
+  return _operationsDialog(
+    context, 'Trung tâm cảnh báo',
+    StreamBuilder<int>(
+      stream: failures,
+      builder: (context, snapshot) {
+        final failed = snapshot.data ?? 0;
+        void openSync() {
+          final navigator = Navigator.of(context);
+          navigator.pop();
+          navigator.push(MaterialPageRoute(
+            builder: (_) => const OfflineOrdersPage(),
+          ));
+        }
+        void navigate(int page) {
+          Navigator.pop(context);
+          controller.navigate(page);
+        }
+        final alerts = <({int count, String title, bool urgent, VoidCallback open})>[
+          (count: failed, title: 'Giao dịch đồng bộ cần xác minh', urgent: true,
+           open: openSync),
+          (count: negative, title: 'Mặt hàng tồn âm hoặc giữ vượt tồn', urgent: true,
+           open: () => navigate(3)),
+          (count: late, title: 'Đơn quá hạn', urgent: true, open: () => navigate(5)),
+          (count: documents, title: 'Chứng từ cần đối chiếu', urgent: false,
+           open: () => _showReconciliation(context, controller)),
+          (count: low, title: 'Mặt hàng tồn thấp', urgent: false, open: () => navigate(3)),
+          (count: old, title: 'Mặt hàng có lô tồn lâu', urgent: false, open: () => navigate(3)),
+        ];
+        if (alerts.every((row) => row.count == 0) && controller.syncError == null) {
+          return const Center(child: Text('Chưa có cảnh báo cần xử lý.'));
+        }
+        return ListView(
+          children: [
+            if (controller.syncError != null)
+              ListTile(
+                leading: const Icon(Icons.cloud_off_outlined),
+                title: const Text('Kết nối đồng bộ cần kiểm tra'),
+                onTap: outbox == null || actor == null ? null : openSync,
+              ),
+            for (final row in alerts.where((row) => row.count > 0))
+              ListTile(
+                dense: true,
+                leading: Icon(row.urgent ? Icons.error_outline : Icons.warning_amber_outlined,
+                  color: row.urgent ? Colors.red : Colors.orange.shade800),
+                title: Text(row.title),
+                subtitle: Text(row.urgent ? 'Ưu tiên cao' : 'Cần theo dõi'),
+                trailing: Text('${row.count}'),
+                onTap: row.open,
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class AuditPage extends StatefulWidget {
@@ -1819,14 +2575,13 @@ class _AuditPageState extends State<AuditPage> {
   @override
   Widget build(BuildContext context) {
     final c = Get.find<ShopController>();
-    final rows = c.data.audit
-        .where(
-          (a) =>
-              '${auditPresentation(c.data, a, actor: c.actor)} ${a['actor']} ${a['action']} ${a['target']}'
-                  .toLowerCase()
-                  .contains(query.toLowerCase()),
-        )
-        .toList();
+    final needle = query.trim().toLowerCase();
+    final rows = [
+      for (final entry in c.data.audit)
+        (entry: entry, view: auditPresentation(c.data, entry, actor: c.actor)),
+    ].where((row) => needle.isEmpty ||
+      '${row.view} ${row.entry['actor']} ${row.entry['action']} ${row.entry['target']}'
+        .toLowerCase().contains(needle)).toList();
     final pages = math.max(1, (rows.length / 10).ceil());
     page = math.min(page, pages - 1);
     return ListView(
@@ -1840,47 +2595,37 @@ class _AuditPageState extends State<AuditPage> {
               : 'Không có nút sửa hoặc xóa. Đây là nhật ký dữ liệu mẫu cục bộ.',
         ),
         const SizedBox(height: 16),
-        TextField(
-          decoration: const InputDecoration(
-            hintText: 'Tìm người, thao tác hoặc mã',
-            prefixIcon: Icon(Icons.search),
-          ),
-          onChanged: (v) => setState(() {
-            query = v;
-            page = 0;
+        panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: TextField(
+            decoration: const InputDecoration(hintText: 'Tìm người, thao tác hoặc mã', prefixIcon: Icon(Icons.search)),
+            onChanged: (v) => setState(() { query = v; page = 0; }),
+          )),
+          const SizedBox(height: 12),
+          LayoutBuilder(builder: (context, box) {
+            final wide = box.maxWidth >= 780 * MediaQuery.textScalerOf(context).scale(1);
+            Widget cells(List<String> fields, {bool header = false}) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (var i = 0; i < fields.length; i++)
+                  Expanded(flex: const [2,3,2,5][i], child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(fields[i], style: TextStyle(fontWeight: header || i == 1 ? FontWeight.w700 : FontWeight.normal)),
+                  )),
+              ]),
+            );
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (wide) ColoredBox(color: const Color(0xFFEAF1FA),
+                child: cells(['Thời gian','Thao tác','Người thực hiện','Chi tiết'], header: true)),
+              if (rows.isEmpty) EmptyState(needle.isEmpty ? 'Chưa có nhật ký' : 'Không tìm thấy thao tác',
+                needle.isEmpty ? 'Các thao tác đã ghi sẽ hiển thị tại đây.' : 'Thử từ khóa khác.', Icons.history),
+              for (final row in rows.skip(page * 10).take(10)) ...[
+                if (wide) cells([day(row.entry['at']), row.view.title, row.view.person, row.view.detail])
+                else ListTile(contentPadding: EdgeInsets.zero, title: Text(row.view.title),
+                  subtitle: Text('${row.view.person} • ${day(row.entry['at'])}\n${row.view.detail}')),
+                const Divider(height: 1),
+              ],
+            ]);
           }),
-        ),
-        const SizedBox(height: 16),
-        if (rows.isEmpty)
-          const EmptyState(
-            'Chưa có nhật ký',
-            'Thử tạo đơn hoặc sửa sản phẩm.',
-            Icons.history,
-          ),
-        ...rows
-            .skip(page * 10)
-            .take(10)
-            .map(
-              (a) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: panel(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        auditPresentation(c.data, a, actor: c.actor).title,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      hint(
-                        '${auditPresentation(c.data, a, actor: c.actor).person} • ${day(a['at'])}',
-                      ),
-                      const SizedBox(height: 3),
-                      Text(auditPresentation(c.data, a, actor: c.actor).detail),
-                    ],
-                  ),
-                ),
-              ),
-            ),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1897,6 +2642,7 @@ class _AuditPageState extends State<AuditPage> {
             ),
           ],
         ),
+        ])),
       ],
     );
   }
@@ -1907,14 +2653,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = Get.find<ShopController>();
-    return ListView(
-      padding: vlxdPagePadding(context),
-      children: [
-        titleText('Cài đặt cửa hàng'),
-        const SizedBox(height: 12),
-        const VlxdDisplayPreferencesPanel(),
-        const SizedBox(height: 12),
-        panel(
+    final accounts = panel(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1925,7 +2664,7 @@ class SettingsPage extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Nhân viên thao tác như chủ, trừ sửa lương, cấp quyền và khóa tài khoản khác. Tài xế / vị trí khác chưa được truy cập.',
+                'Chủ và nhân viên bán hàng có thể quản lý công nợ và lương. Chỉ chủ cửa hàng được cấp quyền hoặc khóa tài khoản. Tài xế và vị trí khác chưa có quyền vào nghiệp vụ.',
               ),
               const SizedBox(height: 12),
               if (!c.isLive)
@@ -1965,9 +2704,8 @@ class SettingsPage extends StatelessWidget {
               ],
             ],
           ),
-        ),
-        const SizedBox(height: 16),
-        panel(
+        );
+    final notifications = panel(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1992,21 +2730,29 @@ class SettingsPage extends StatelessWidget {
                 title: Text('Tự gửi tin cho khách'),
                 subtitle: Text('Luôn tắt theo yêu cầu cửa hàng'),
               ),
-              VlxdPagedList<Json>(
-                items: c.data.notifications,
-                pageSize: 5,
-                itemBuilder: (n) => ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(n['event']),
-                  subtitle: Text('${day(n['at'])}\n${n['status']}'),
-                  isThreeLine: true,
-                ),
-              ),
+              LayoutBuilder(builder: (context, box) {
+                final wide = box.maxWidth >= 420 * MediaQuery.textScalerOf(context).scale(1);
+                Widget line(List<String> fields, {bool heading = false}) => Container(
+                  color: heading ? const Color(0xFFEAF1FA) : null,
+                  padding: const EdgeInsets.all(8),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final text in fields) Expanded(child: Text(text,
+                      style: TextStyle(fontSize: 13, fontWeight: heading ? FontWeight.bold : FontWeight.normal))),
+                  ]),
+                );
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (wide) line(['Sự kiện', 'Thời gian', 'Trạng thái'], heading: true),
+                  VlxdPagedList<Json>(items: c.data.notifications, pageSize: 5,
+                    itemBuilder: (n) => wide
+                      ? line([_readableNotification(n), day(n['at']), '${n['status']}'])
+                      : ListTile(contentPadding: EdgeInsets.zero, title: Text(_readableNotification(n)),
+                          subtitle: Text("${day(n['at'])}\n${n['status']}"))),
+                ]);
+              }),
             ],
           ),
-        ),
-        const SizedBox(height: 16),
-        panel(
+        );
+    final printer = panel(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2023,9 +2769,24 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ],
-    );
+        );
+    return ListView(padding: vlxdPagePadding(context), children: [
+      titleText('Cài đặt cửa hàng'),
+      const SizedBox(height: 12),
+      LayoutBuilder(builder: (context, box) {
+        const display = VlxdDisplayPreferencesPanel();
+        Widget stack(List<Widget> cards) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (i, card) in cards.indexed) ...[if (i != 0) const SizedBox(height: 12), card],
+        ]);
+        if (box.maxWidth < 900 * MediaQuery.textScalerOf(context).scale(1)) {
+          return stack([display, accounts, notifications, printer]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: stack([display, accounts])), const SizedBox(width: 16),
+          Expanded(child: stack([notifications, printer])),
+        ]);
+      }),
+    ]);
   }
 }
 
@@ -2250,4 +3011,44 @@ Future<void> exportData(BuildContext context) async {
       mimeType: json ? 'application/json' : 'text/csv',
     ).saveTo(target.path);
   });
+}
+
+// Presentation-only delivery references. Stored events remain untouched.
+String _readableNotification(Json notification) {
+  final event = '${notification['event'] ?? ''}';
+  final id = '${notification['id'] ?? ''}';
+  if (!id.startsWith('delivery-')) return event;
+  final tripId = id.substring('delivery-'.length);
+  if (tripId.isEmpty) return event;
+  return event.replaceAll(tripId, readableDocumentCode('GH', tripId));
+}
+
+typedef _RankedSalesItem = ({String name, String code, int total});
+
+/// The donut and ranking share the same existing positive line-value data.
+/// No additional tax, revenue or profit calculations are introduced.
+class _SalesValueBreakdown extends StatelessWidget {
+  const _SalesValueBreakdown({required this.ranking, required this.onSelected});
+  final List<_RankedSalesItem> ranking;
+  final ValueChanged<_RankedSalesItem> onSelected;
+  @override
+  Widget build(BuildContext context) {
+    final total = ranking.fold<int>(0, (acc, item) => acc + item.total);
+    if (total <= 0) return hint('Chưa có giá trị bán dương.');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      titleText(money(total), size: 20),
+      hint('Tổng giá trị dòng hàng trước giảm giá và phí giao; không phải tiền thực thu.'),
+      for (final item in ranking.take(10)) InkWell(onTap: () => onSelected(item),
+        child: Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Column(children: [
+          Row(children: [Expanded(child: Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis)),
+            const SizedBox(width: 8), Flexible(child: Text(money(item.total), textAlign: TextAlign.end)),
+            const SizedBox(width: 4), const Icon(Icons.chevron_right, size: 16)]),
+          const SizedBox(height: 4),
+          Row(children: [Expanded(child: LinearProgressIndicator(value: (item.total / total).clamp(0.0, 1.0).toDouble(),
+            minHeight: 7, borderRadius: BorderRadius.circular(6))), const SizedBox(width: 8),
+            Text('${NumberFormat('0.#', 'vi').format(item.total * 100 / total)}%')]),
+        ]))),
+      if (ranking.length > 10) hint('Hiển thị 10 mặt hàng đứng đầu; tổng gồm toàn bộ mặt hàng.'),
+    ]);
+  }
 }

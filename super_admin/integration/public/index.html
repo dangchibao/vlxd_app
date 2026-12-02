@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>VLXD SUPER ADMIN</title><meta name="theme-color" content="#102846"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+  <aside>
+    <div class="brand"><div class="brand-logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 2 3 9v14l13 7 13-7V9z M3 9l13 7 13-7 M16 16v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div><h1>VLXD <span>SUPER ADMIN</span></h1></div>
+    <p>Trung tâm kiểm soát và quản trị toàn hệ thống</p>
+    <nav id="nav" aria-label="Điều hướng quản trị"></nav>
+    <div class="aside-foot" id="aside-mode">Bảy Hải · Hai Sóc<br>Đang kiểm tra chế độ vận hành</div>
+  </aside>
+  <main>
+    <header><div><small id="mode">Đang kiểm tra kết nối…</small><h2 id="title">Tổng quan hệ thống</h2></div><div class="toolbar"><label>Cửa hàng <select id="store"><option value="all">Toàn hệ thống</option><option value="bay-hai">Bảy Hải</option><option value="hai-soc">Hai Sóc</option></select></label><button id="install-app" type="button" hidden>Cài ứng dụng</button><button id="reload" type="button">Tải lại</button><button id="trusted-manage" type="button" hidden>Thiết bị tin cậy</button><button id="logout" type="button">Đăng xuất</button></div></header>
+    <p id="network-state" role="status" class="error" hidden></p><div id="banner" class="banner" role="status">Chỉ đọc và xem trước. Dữ liệu chưa được sửa hoặc xóa.</div>
+    <section id="login" class="card login">
+      <div class="login-mark" aria-hidden="true">SA</div><h3>Đăng nhập quản trị</h3><p>Chỉ tài khoản được cấp quyền quản trị hệ thống mới được truy cập. Tài khoản bán hàng không tự có quyền này.</p>
+      <form id="login-form"><label>Tên đăng nhập hoặc email<input id="email" name="username" type="email" autocomplete="username" required></label><label>Mật khẩu<input id="password" name="password" type="password" autocomplete="current-password" required></label><label id="access-label" hidden>Mã truy cập quản trị<input id="access-key" type="password" autocomplete="off" spellcheck="false" maxlength="64"></label><label id="trust-option" class="trust-option" hidden><input id="trust-device" type="checkbox"> Ghi nhớ thiết bị và duy trì đăng nhập (chỉ máy cá nhân)</label><button type="submit" class="primary">Đăng nhập</button></form>
+      <button id="demo-login" type="button" class="primary" hidden>Mở dữ liệu DEMO cục bộ</button>
+      <p id="login-help" class="muted"></p>
+    </section>
+    <p id="error" role="alert" class="error" hidden></p>
+    <section id="content" hidden></section>
+  </main>
+  <dialog id="detail" class="stage-dialog" aria-labelledby="detail-title"><div class="stage-header"><button id="detail-back" type="button" class="stage-back">← Quay lại</button><div><small class="stage-step">Bước 1 · Chi tiết</small><h2 id="detail-title">Chi tiết dữ liệu</h2></div></div><p class="muted">Xem thông tin và chọn thao tác cần thực hiện.</p><p id="detail-error" class="error" role="alert" hidden></p><div id="detail-summary"></div><details class="raw-json"><summary>Thông tin kỹ thuật — dữ liệu gốc (JSON)</summary><pre id="json"></pre></details></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div><script type="module" src="/pwa.js"></script></body></html>

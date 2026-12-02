@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const admin = require('firebase-admin');
-const ALLOWED = ['products','orders','customers','deliveries','payroll','audit','notifications','stockMoves','requests'];
+const ALLOWED = ['products','orders','customers','deliveries','payroll','audit','notifications','stockMoves','requests','businessEntries'];
 const getArg = (flag, def=null) => {const i=process.argv.indexOf(flag);return i<0?def:process.argv[i+1];};
 const has = flag => process.argv.includes(flag);
 const project = getArg('--project','vlxd-bay-hai');
@@ -19,13 +19,19 @@ if (!assertId(project)||!assertId(store)) fatal('Project/store ID không hợp l
 if (!['backup','verify','plan','restore-staging'].includes(command)) {
   fatal('Dùng: backup | verify | plan | restore-staging. Xem README.');
 }
+if (command==='restore-staging' && !['vlxd-staging','demo-vlxd-tests'].includes(project)) {
+  fatal('Chỉ khôi phục vào vlxd-staging hoặc Firebase Emulator demo-vlxd-tests.');
+}
+if (command==='restore-staging' && project==='demo-vlxd-tests' && !/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')) {
+  fatal('Phải kết nối Firestore Emulator loopback để khôi phục dự án demo.');
+}
 function firestore() {
   if (!admin.apps.length) admin.initializeApp({credential: admin.credential.applicationDefault(),projectId:project});
   return admin.firestore();
 }
 // Lossless encoding for Firestore timestamp and binary in backup.
 function encode(x) {
-  if (x instanceof admin.firestore.Timestamp) return {__vlxd_type:'timestamp', value:x.toDate().toISOString()};
+  if (x instanceof admin.firestore.Timestamp) return {__vlxd_type:'timestamp', seconds:x.seconds, nanoseconds:x.nanoseconds};
   if (x instanceof admin.firestore.GeoPoint) return {__vlxd_type:'geopoint',latitude:x.latitude,longitude:x.longitude};
   if (Buffer.isBuffer(x)) return {__vlxd_type:'bytes',value:x.toString('base64')};
   if (Array.isArray(x)) return x.map(encode);
@@ -35,7 +41,9 @@ function encode(x) {
 function decode(x) {
   if (Array.isArray(x)) return x.map(decode);
   if (x && typeof x==='object') {
-    if(x.__vlxd_type==='timestamp')return admin.firestore.Timestamp.fromDate(new Date(x.value));
+    if(x.__vlxd_type==='timestamp')return typeof x.value==='string'
+      ? admin.firestore.Timestamp.fromDate(new Date(x.value))
+      : new admin.firestore.Timestamp(x.seconds,x.nanoseconds);
     if(x.__vlxd_type==='geopoint')return new admin.firestore.GeoPoint(x.latitude,x.longitude);
     if(x.__vlxd_type==='bytes')return Buffer.from(x.value,'base64');
     return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,decode(v)]));
@@ -83,7 +91,9 @@ function readBackup() {
     }
     const final=await db.doc(`${base}/meta/state`).get();
     const initialRev=first.data()?.revision??0, endingRev=final.data()?.revision??0;
-    if(initialRev!==endingRev || first.data()?.generation!==final.data()?.generation)
+    if(initialRev!==endingRev || first.data()?.generation!==final.data()?.generation ||
+       first.data()?.adminEpoch!==final.data()?.adminEpoch || first.exists!==final.exists ||
+       (first.exists&&!first.updateTime.isEqual(final.updateTime)))
       fatal('Có giao dịch phát sinh trong khi sao lưu. Không xuất file không nhất quán, thử lại lúc ngừng thao tác.');
     const finalData={...data,sha256:digest(JSON.stringify(data))};
     fs.mkdirSync(path.dirname(out),{recursive:true});
@@ -97,7 +107,8 @@ function readBackup() {
   const target=getArg('--target-store');
   if(!assertId(target||'') || target===b.store || ['bay-hai','hai-soc'].includes(target))
     fatal('--target-store phải là store STAGING MỚI, KHÁC store thật.');
-  if(project!==b.project)fatal('Project restore khác project nguồn. Công cụ không tự sao chép chéo dự án.');
+  const localCopy=project==='demo-vlxd-tests' && b.project==='vlxd-bay-hai' && has('--local-backup-copy');
+  if(project!==b.project && !localCopy)fatal('Project restore khác project nguồn. Chỉ cho kiểm tra bản sao production trên Emulator loopback với --local-backup-copy.');
   if(!has('--apply')) {
     console.log('Chưa làm gì. Thêm --apply mới nhập vào STAGING trống.');return;
   }

@@ -63,8 +63,8 @@ void main() {
       await tester.pumpWidget(const BayHaiApp());
       await tester.pumpAndSettle();
       expect(find.text('Sổ công nợ khách hàng'), findsOneWidget);
-      expect(find.text('Lương nhân viên'), findsOneWidget); // tab label only
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Lương nhân viên'));
+      expect(find.widgetWithText(ChoiceChip, 'Nhân viên'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Nhân viên'));
       await tester.pumpAndSettle();
       expect(find.text('Sổ công nợ khách hàng'), findsNothing);
       expect(find.text('Tạo kỳ lương'), findsOneWidget);

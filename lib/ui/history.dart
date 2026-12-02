@@ -99,7 +99,7 @@ class _OrdersPageState extends State<OrdersPage> {
           )
           .toList();
       return Scaffold(
-        appBar: AppBar(title: const Text('Lịch sử đơn hàng')),
+        appBar: AppBar(title: const Text('Lịch sử đơn hàng'), leading: BackButton(onPressed: () => Navigator.of(context).pop())),
         body: ListView(
           padding: vlxdPagePadding(context),
           children: [
@@ -132,22 +132,25 @@ class _OrdersPageState extends State<OrdersPage> {
                 'Thử bộ lọc hoặc mã khác.',
                 Icons.receipt_long_outlined,
               ),
-            ...orders.map(
-              (o) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: panel(
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${o['id']} • ${o['status']}'),
-                    subtitle: Text(
-                      '${day(o['at'])}\nThu ròng ${money(ShopData.netCollected(o))}',
-                    ),
-                    isThreeLine: true,
-                    trailing: Text(money(o['total'])),
-                    onTap: () => showOrder(context, o),
+            if (_uiWideTable(context) && orders.isNotEmpty)
+              _uiTableHeader(const ['Mã đơn', 'Trạng thái', 'Ngày / giờ', 'Thu ròng', 'Tổng tiền'], const [2, 2, 3, 3, 3], actions: '', actionWidth: 44, numeric: const {3, 4}),
+            VlxdPagedList<Json>(items: orders, key: ValueKey('orders-$query-$status'), pageSize: 15,
+              itemBuilder: (o) => Padding(padding: const EdgeInsets.only(bottom: 5), child: Card(
+                child: InkWell(onTap: () => showOrder(context, o), borderRadius: BorderRadius.circular(12),
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    child: _uiWideTable(context) ? _uiColumns([
+                      _uiCell('${o['id']}', strong: true, color: blue),
+                      _uiCell('${o['status']}', color: o['status'] == 'Đã bán' ? VlxdPalette.success : ink),
+                      _uiCell(day(o['at'])),
+                      _uiCell(money(ShopData.netCollected(o)), numeric: true),
+                      _uiCell(money(o['total']), strong: true, numeric: true),
+                    ], const [2, 2, 3, 3, 3], actions: const Icon(Icons.chevron_right), actionWidth: 44)
+                    : ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text('${o['id']} • ${o['status']}'),
+                      subtitle: Text('${day(o['at'])}\nThu ròng ${money(ShopData.netCollected(o))}'),
+                      trailing: Text(money(o['total'])), onTap: () => showOrder(context, o)),
                   ),
                 ),
-              ),
+              )),
             ),
           ],
         ),
@@ -227,11 +230,11 @@ Future<void> cancelHeldDialog(BuildContext context, Json o) async {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Giải phóng hàng đang giữ. Tiền cần hoàn: ${money(ShopData.collected(o))}.',
+                'Giải phóng hàng đang giữ. Tiền cần hoàn thêm: ${money(ShopData.netCollected(o))}.',
               ),
               const SizedBox(height: 16),
               field(reason, 'Lý do hủy'),
-              if (ShopData.collected(o) > 0) ...[
+              if (ShopData.netCollected(o) > 0) ...[
                 const Text(
                   'Chỉ tài khoản chủ được xác nhận đã hoàn tiền thực tế. '
                   'Nếu chưa hoàn cọc, không được hủy đơn theo quy trình này.',
@@ -254,7 +257,7 @@ Future<void> cancelHeldDialog(BuildContext context, Json o) async {
             child: const Text('Quay lại'),
           ),
           FilledButton(
-            onPressed: (ShopData.collected(o) > 0 && !refunded)
+            onPressed: (ShopData.netCollected(o) > 0 && !refunded)
                 ? null
                 : () => attempt(() async {
                     await Get.find<ShopController>().change(

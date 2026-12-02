@@ -41,7 +41,7 @@ class FirebaseGate extends StatelessWidget {
                       Text(shop.syncError!, textAlign: TextAlign.center),
                       const SizedBox(height: 16),
                       FilledButton(
-                        onPressed: () => shop.connect(shop.actor!),
+                        onPressed: session.refreshFromServer,
                         child: const Text('Thử đồng bộ lại'),
                       ),
                       TextButton(

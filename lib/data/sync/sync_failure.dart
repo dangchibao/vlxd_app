@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import '../../domain/admin_epoch.dart';
 
 enum SyncFailureKind { temporary, permanent, uncertain }
 
@@ -14,6 +15,7 @@ class SyncFailure implements Exception {
 
 class SyncFailureClassifier {
   static SyncFailureKind classify(Object error) {
+    if (error is AdminEpochChanged) return SyncFailureKind.permanent;
     if (error is SyncFailure) {
       return error.kind;
     }

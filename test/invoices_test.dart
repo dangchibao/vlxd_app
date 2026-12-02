@@ -93,7 +93,18 @@ void main() {
         expect(find.text(order['id']), findsOneWidget);
         expect(find.text(held['id']), findsNothing);
         expect(find.text(invoiceCustomer(data, order)), findsOneWidget);
-        expect(find.text(money(2456000)), findsOneWidget);
+        // The desktop summary and an invoice row may legitimately show
+        // the same balance. Verify each independently, not a global count.
+        final summary = find.byKey(const ValueKey('invoice-summary-metrics'));
+        if (width >= 1120) {
+          expect(summary, findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text(money(2456000))), findsOneWidget);
+          expect(find.descendant(of: find.byType(DataTable), matching: find.text(money(2456000))), findsOneWidget);
+          expect(find.descendant(of: summary, matching: find.text(money(3456000))), findsOneWidget);
+        } else {
+          expect(summary, findsNothing);
+          expect(find.text(money(2456000)), findsOneWidget);
+        }
         await tester.tap(find.text(order['id']));
         await tester.pumpAndSettle();
         expect(find.text('Xem / in PDF'), findsOneWidget);

@@ -1,7 +1,7 @@
 part of 'app.dart';
 
 // Presentation order is independent of page IDs used by existing shortcuts.
-const _navigationOrder = [0, 1, 2, 3, 4, 5, 6, 9, 10, 7, 8];
+const _navigationOrder = [0, 1, 2, 3, 4, 5, 11, 6, 9, 10, 7, 8];
 
 class ShopShell extends StatelessWidget {
   const ShopShell({super.key});
@@ -35,6 +35,7 @@ class ShopShell extends StatelessWidget {
           SettingsPage(key: pageKey),
           InvoicesPage(key: pageKey),
           AccountingPage(key: pageKey),
+          PurchaseHistoryPage(key: pageKey, embedded: true),
         ];
         final navigation = ListView(
           children: [
@@ -55,57 +56,19 @@ class ShopShell extends StatelessWidget {
         final warning = !c.isLive || c.syncError != null;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: blue,
+            backgroundColor: const Color(0xFF0866DD),
             foregroundColor: Colors.white,
             automaticallyImplyLeading: !desktop,
-            titleSpacing: desktop ? 16 : null,
+            titleSpacing: desktop ? 12 : null,
             title: desktop
                 ? Row(
                     children: [
                       const _ShopBrand(light: true),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Padding(
                           padding: EdgeInsets.zero,
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                for (final i in _navigationOrder)
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 3,
-                                    ),
-                                    child: TextButton.icon(
-                                      onPressed: () => c.navigate(i),
-                                      icon: Icon(navIcons[i], size: 20),
-                                      label: Text(destinations[i]),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: c.page == i
-                                            ? blue
-                                            : Colors.white,
-                                        backgroundColor: c.page == i
-                                            ? Colors.white
-                                            : Colors.transparent,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 11,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        ),
-                                        textStyle: const TextStyle(
-                                          fontFamily: 'Roboto',
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+                          child: _DesktopShopNavigation(shop: c),
                         ),
                       ),
                     ],
@@ -120,6 +83,17 @@ class ShopShell extends StatelessWidget {
                     ),
                   ),
             actions: [
+              if (desktop)
+                IconButton(
+                  key: const ValueKey('desktop-settings'),
+                  tooltip: 'Cài đặt',
+                  color: c.page == 8 ? blue : Colors.white,
+                  style: IconButton.styleFrom(
+                    backgroundColor: c.page == 8 ? Colors.white : Colors.transparent,
+                  ),
+                  onPressed: () => c.navigate(8),
+                  icon: const Icon(Icons.settings_outlined),
+                ),
               IconButton(
                 tooltip: 'Đăng xuất',
                 onPressed: c.busy ? null : () => _logout(c),
@@ -135,12 +109,12 @@ class ShopShell extends StatelessWidget {
                   top: false,
                   child: Material(
                     color: Colors.white,
-                    elevation: 6,
+                    elevation: 2,
                     child: SizedBox(
-                      height: 60,
+                      height: math.max(60.0, 36 + MediaQuery.textScalerOf(context).scale(12) * 2),
                       child: Row(
                         children: [
-                          for (final i in [0, 1, 2, 3])
+                          for (final i in [0, 1, 2, 3, 11])
                             Expanded(
                               child: InkWell(
                                 key: ValueKey('mobile-nav-$i'),
@@ -157,8 +131,9 @@ class ShopShell extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      destinations[i],
+                                      i == 11 ? 'Lịch sử' : destinations[i],
                                       maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: c.page == i
@@ -177,15 +152,12 @@ class ShopShell extends StatelessWidget {
                             child: Builder(
                               builder: (inner) => InkWell(
                                 onTap: () => Scaffold.of(inner).openDrawer(),
-                                child: const Column(
+                                child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(Icons.menu, size: 22),
-                                    SizedBox(height: 3),
-                                    Text(
-                                      'Thêm',
-                                      style: TextStyle(fontSize: 11),
-                                    ),
+                                    Icon(Icons.grid_view_rounded, size: 22, color: c.page > 3 && c.page != 11 ? blue : const Color(0xFF657993)),
+                                    const SizedBox(height: 3),
+                                    Text('Thêm', style: TextStyle(fontSize: 11, color: c.page > 3 && c.page != 11 ? blue : const Color(0xFF657993), fontWeight: c.page > 3 && c.page != 11 ? FontWeight.w800 : FontWeight.w500)),
                                   ],
                                 ),
                               ),
@@ -204,24 +176,41 @@ class ShopShell extends StatelessWidget {
               Expanded(
                 child: Column(
                   children: [
-                    if (warning)
-                      Container(
-                        width: double.infinity,
-                        color: const Color(0xFFFFF3DC),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        child: Text(
-                          !c.isLive
-                              ? 'DỮ LIỆU MẪU • Lưu trên thiết bị này'
-                              : c.syncError != null
-                              ? '${c.syncError!}${c.snapshotAt == null ? '' : ' • Dữ liệu lúc ${DateFormat('dd/MM HH:mm').format(c.snapshotAt!)}'}'
-                              : 'Windows Firebase đang thử nghiệm • Sử dụng bản Web khi vận hành',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            height: 1.25,
-                            color: Color(0xFF885C13),
+                    if (warning || c.isLive)
+                      ColoredBox(
+                        color: warning
+                            ? const Color(0xFFFFF3DC)
+                            : const Color(0xFFEAF3FF),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12, vertical: c.isLive ? 0 : 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  !c.isLive
+                                      ? 'DỮ LIỆU MẪU • Lưu trên thiết bị này'
+                                      : [
+                                          if (c.refreshing)
+                                            'Đang kiểm tra Firebase…'
+                                          else if (c.syncError != null)
+                                            c.syncError!
+                                          else if (c.lastServerSyncAt != null)
+                                            'Đã đồng bộ dữ liệu',
+                                          if (c.snapshotAt case final at?)
+                                            'Dữ liệu xác nhận lúc ${DateFormat('dd/MM HH:mm:ss').format(at)}',
+                                        ].join(' • '),
+                                  style: const TextStyle(fontSize: 12, height: 1.25),
+                                ),
+                              ),
+                              if (c.isLive)
+                                IconButton(
+                                  tooltip: 'Đồng bộ dữ liệu ngay',
+                                  onPressed: c.busy || c.refreshing
+                                      ? null
+                                      : () => Get.find<SessionController>().refreshFromServer(),
+                                  icon: const Icon(Icons.sync, size: 20),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -239,6 +228,63 @@ class ShopShell extends StatelessWidget {
   );
 }
 
+class _DesktopShopNavigation extends StatelessWidget {
+  const _DesktopShopNavigation({required this.shop});
+  final ShopController shop;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final ids = _navigationOrder.where((i) => i != 8).toList();
+    const style = TextStyle(fontFamily: 'Roboto', fontSize: 13, fontWeight: FontWeight.w700);
+    double labelWidth(int i) {
+      final painter = TextPainter(text: TextSpan(text: destinations[i], style: style),
+        textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context), maxLines: 1)..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width.ceilToDouble() + 1;
+    }
+    final textWidth = ids.fold<double>(0, (totalWidth, i) => totalWidth + labelWidth(i) + 12);
+    final icons = textWidth + ids.length * 21 <= box.maxWidth;
+    final visible = <int>[];
+    final hidden = <int>[];
+    // Keep the customer history and core work visible; less-used pages move
+    // into a labelled overflow menu only when the full row cannot fit.
+    final priority = [11, 0, 1, 2, 3, 4, 5, 6, 9, 10, 7];
+    var remaining = box.maxWidth - (textWidth > box.maxWidth ? 44 : 0);
+    for (final i in priority) {
+      final needed = labelWidth(i) + 12 + (icons ? 21 : 0);
+      if (remaining >= needed) { visible.add(i); remaining -= needed; }
+      else { hidden.add(i); }
+    }
+    return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+      for (final i in ids.where(visible.contains))
+        Tooltip(message: destinations[i], child: TextButton(
+          key: ValueKey('desktop-nav-$i'),
+          onPressed: () => shop.navigate(i),
+          style: TextButton.styleFrom(
+            foregroundColor: shop.page == i ? blue : Colors.white,
+            backgroundColor: shop.page == i ? Colors.white : Colors.transparent,
+            minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            textStyle: style,
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icons) ...[Icon(navIcons[i], size: 17), const SizedBox(width: 4)],
+            Text(destinations[i], maxLines: 1, softWrap: false),
+          ]),
+        )),
+      if (hidden.isNotEmpty)
+        SizedBox(width: 44, child: PopupMenuButton<int>(
+          tooltip: 'Thêm chức năng', icon: const Icon(Icons.more_horiz, color: Colors.white),
+          onSelected: shop.navigate,
+          itemBuilder: (_) => [for (final i in hidden) PopupMenuItem(value: i,
+            child: Row(children: [Icon(navIcons[i], size: 18, color: blue), const SizedBox(width: 8), Flexible(child: Text(destinations[i]))]))],
+        )),
+    ]);
+  });
+}
+
 class _ShopBrand extends StatelessWidget {
   final bool light;
   const _ShopBrand({this.light = false});
@@ -246,8 +292,8 @@ class _ShopBrand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(Icons.layers, size: 36, color: light ? Colors.white : blue),
-      const SizedBox(width: 10),
+      Icon(Icons.layers, size: light ? 30 : 36, color: light ? Colors.white : blue),
+      const SizedBox(width: 7),
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -255,7 +301,7 @@ class _ShopBrand extends StatelessWidget {
           Text(
             'VLXD ${StoreProfile.current.name}',
             style: TextStyle(
-              fontSize: 19,
+              fontSize: light ? 17 : 19,
               fontWeight: FontWeight.w800,
               color: light ? Colors.white : ink,
             ),

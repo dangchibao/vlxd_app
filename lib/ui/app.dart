@@ -1,4 +1,4 @@
-import 'package:excel_community/excel_community.dart' hide Border;
+import 'package:excel_community/excel_community.dart' hide Border, TextSpan;
 
 import 'dart:convert';
 import 'dart:math' as math;
@@ -29,6 +29,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../domain/shop.dart';
+import '../domain/purchase_history.dart';
+import '../domain/business_review.dart';
+import '../domain/business_ledger.dart';
+import '../domain/partial_return.dart';
 import '../domain/unit_rules.dart';
 import '../domain/product_discovery.dart';
 import '../domain/invoice_filter.dart';
@@ -38,6 +42,7 @@ import '../utils/product_image_codec.dart';
 
 import '../data/sync/outbox_repository.dart';
 import '../data/sync/offline_book_operation.dart';
+import '../data/sync/offline_checkout_command.dart';
 import '../data/sync/auto_sync_coordinator.dart';
 
 import 'offline_orders.dart';
@@ -54,14 +59,17 @@ part 'accounts.dart';
 part 'history.dart';
 part 'shell.dart';
 part 'accounting.dart';
+part 'business_ledger_ui.dart';
 part 'debt.dart';
+part 'purchase_history.dart';
 part 'invoices.dart';
 part 'finance_settings.dart';
 part 'audit_text.dart';
 part 'pagination.dart';
+part 'responsive_ui.dart';
 
-const blue = Color(0xFF086EEB);
-const ink = Color(0xFF142D50);
+const blue = VlxdPalette.primary;
+const ink = VlxdPalette.ink;
 String money(num v) => '${NumberFormat.decimalPattern('vi').format(v)} đ';
 String area(num v) => NumberFormat('0.##', 'vi').format(v / 10000);
 String productAvailability(Product p) {
@@ -181,11 +189,63 @@ Future<void> attempt(Future<void> Function() work) async {
 Future<T?> safeDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  bool barrierDismissible = true,
 }) async {
-  final route = DialogRoute<T>(context: context, builder: builder);
+  final route = DialogRoute<T>(context: context, builder: builder,
+      barrierDismissible: barrierDismissible);
   final result = await Navigator.of(context).push<T>(route);
   await route.completed;
   return result;
+}
+
+String _saveErrorText(Object error) {
+  if (error is FirebaseException) {
+    switch (error.code) {
+      case 'permission-denied':
+        return 'Tài khoản chưa có quyền ghi thao tác này.';
+      case 'unavailable':
+      case 'deadline-exceeded':
+        return 'Chưa nhận được xác nhận từ máy chủ. Kiểm tra kết nối và lịch sử trước khi thử lại.';
+      case 'unauthenticated':
+        return 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.';
+    }
+  }
+  return error.toString().replaceFirst(RegExp(r'^(Bad state: |Invalid argument\(s\): |Exception: )'), '');
+}
+
+void _savedNotice(BuildContext context, String message, {SnackBarAction? action}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message), action: action,
+        duration: Duration(seconds: action == null ? 4 : 7)));
+}
+
+class _SaveDialog extends StatelessWidget {
+  const _SaveDialog({super.key, required this.title, required this.content,
+    required this.actions, required this.saving, required this.error,
+    this.insetPadding, this.contentPadding});
+
+  final Widget title, content;
+  final List<Widget> actions;
+  final bool saving;
+  final String? error;
+  final EdgeInsets? insetPadding, contentPadding;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: AlertDialog(
+      title: title, insetPadding: insetPadding, contentPadding: contentPadding,
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(child: AbsorbPointer(absorbing: saving, child: content)),
+          if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
+            child: Semantics(liveRegion: true, child: Text('Chưa lưu. ${error!}',
+              style: TextStyle(color: Theme.of(context).colorScheme.error)))),
+        ]),
+      actions: actions,
+    ),
+  );
 }
 
 Widget panel(Widget child, {EdgeInsets padding = const EdgeInsets.all(14)}) =>
@@ -256,8 +316,8 @@ EdgeInsets vlxdPagePadding(BuildContext context) {
     width < 600
         ? 12
         : width < 1000
-        ? 16
-        : 20,
+        ? 14
+        : 16,
   );
 }
 
@@ -392,7 +452,8 @@ const destinations = [
   'Nhật ký',
   'Cài đặt',
   'Hóa đơn',
-  'Kế toán & Thuế',
+  'Sổ kinh doanh',
+  'Lịch sử khách hàng',
 ];
 const navIcons = [
   Icons.dashboard_outlined,
@@ -406,6 +467,7 @@ const navIcons = [
   Icons.settings_outlined,
   Icons.receipt_long_outlined,
   Icons.calculate_outlined,
+  Icons.history_outlined,
 ];
 
 class DashboardPage extends StatelessWidget {
@@ -449,17 +511,28 @@ class DashboardPage extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                titleText('Cửa hàng trong tầm tay'),
+                titleText('Tổng quan cửa hàng'),
                 const SizedBox(height: 6),
                 hint(
                   '${c.isLive ? 'Dữ liệu cửa hàng' : 'Dữ liệu mẫu'} • Toàn bộ thời gian • ${DateFormat('dd/MM/yyyy').format(DateTime.now())}',
                 ),
               ],
             ),
-            FilledButton.icon(
-              onPressed: () => c.navigate(2),
-              icon: const Icon(Icons.add_shopping_cart),
-              label: const Text('Tạo đơn hàng'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => showBusinessAlerts(context, c),
+                  icon: const Icon(Icons.notifications_outlined),
+                  label: const Text('Cảnh báo'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => c.navigate(2),
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: const Text('Tạo đơn hàng'),
+                ),
+              ],
             ),
           ],
         ),
@@ -496,7 +569,7 @@ class DashboardPage extends StatelessWidget {
                         ),
                         metric(
                           'Chuyến chưa hoàn tất',
-                          '${c.data.deliveries.where((d) => d['status'] != 'Đã xong').length}',
+                          '$activeTrips',
                           Icons.local_shipping_outlined,
                           const Color(0xFFC17C10),
                         ),
@@ -611,7 +684,10 @@ class DashboardPage extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        titleText('Đơn hàng gần đây', size: 18),
+                        Row(children: [
+                          Expanded(child: titleText('Đơn hàng gần đây', size: 18)),
+                          TextButton(onPressed: () => _openUiWorkspace(context, const OrdersPage()), child: const Text('Xem tất cả')),
+                        ]),
                         const SizedBox(height: 6),
                         if (c.data.orders.isEmpty)
                           const EmptyState(
@@ -622,7 +698,7 @@ class DashboardPage extends StatelessWidget {
                         VlxdPagedList<Json>(
                           items: c.data.orders,
                           pageSize: 6,
-                          itemBuilder: (o) => ListTile(
+                          itemBuilder: (o) => Column(children: [ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: Text(o['id']),
@@ -632,7 +708,7 @@ class DashboardPage extends StatelessWidget {
                               style: const TextStyle(fontWeight: FontWeight.bold),
                             ),
                             onTap: () => showOrder(context, o),
-                          ),
+                          ), const Divider(height: 1)]),
                         ),
                       ],
                     ),
@@ -647,34 +723,8 @@ class DashboardPage extends StatelessWidget {
   }
 
   Widget metric(String label, String value, IconData icon, Color color) =>
-      panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color, size: 20),
-                const SizedBox(width: 6),
-                Expanded(child: hint(label)),
-              ],
-            ),
-            const SizedBox(height: 7),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                value,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.all(12),
-      );
+      _uiMetric(label, value, icon, color);
+
 }
 
 class EmptyState extends StatelessWidget {
@@ -684,14 +734,14 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: const Color(0xFF91A6C0), size: 44),
-          const SizedBox(height: 16),
-          titleText(title, size: 17),
+          Icon(icon, color: const Color(0xFF91A6C0), size: 32),
           const SizedBox(height: 8),
+          titleText(title, size: 17),
+          const SizedBox(height: 4),
           Text(
             description,
             textAlign: TextAlign.center,
@@ -728,6 +778,7 @@ Widget field(
   String label, {
   bool number = false,
   bool moneyInput = false,
+  bool strictMoney = false,
   bool enabled = true,
   String? helperText,
   String? hintText,
@@ -743,7 +794,7 @@ Widget field(
         : number
         ? const TextInputType.numberWithOptions(decimal: true)
         : TextInputType.text,
-    inputFormatters: moneyInput ? [const MoneyInputFormatter()] : null,
+    inputFormatters: moneyInput ? [MoneyInputFormatter(strict: strictMoney)] : null,
     decoration: InputDecoration(
       labelText: label,
       hintText: hintText,

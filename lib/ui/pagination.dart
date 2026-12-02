@@ -125,6 +125,13 @@ class VlxdPagedGrid<T> extends StatefulWidget {
 
 class _VlxdPagedGridState<T> extends State<VlxdPagedGrid<T>> {
   int page = 0;
+  final _scroll = ScrollController();
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final maxPage = math.max(0, (widget.items.length - 1) ~/ widget.pageSize);
@@ -137,6 +144,7 @@ class _VlxdPagedGridState<T> extends State<VlxdPagedGrid<T>> {
       children: [
         Expanded(
           child: GridView.builder(
+            controller: _scroll,
             padding: widget.padding,
             gridDelegate: widget.gridDelegate,
             itemCount: visible.length,
@@ -148,7 +156,10 @@ class _VlxdPagedGridState<T> extends State<VlxdPagedGrid<T>> {
           total: widget.items.length,
           page: visiblePage,
           pageSize: widget.pageSize,
-          onChanged: (v) => setState(() => page = v),
+          onChanged: (v) {
+            if (_scroll.hasClients) _scroll.jumpTo(0);
+            setState(() => page = v);
+          },
         ),
       ],
     );

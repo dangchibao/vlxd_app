@@ -183,7 +183,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
 
     await outbox.markSynced('offline-page-mine');
+    await outbox.markSynced('offline-page-other');
     await tester.pumpWidget(const GetMaterialApp(home: OfflineOrdersPage()));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('offline-order-offline-page-mine')),
+      findsNothing,
+    );
+
+    final history = find.byKey(const ValueKey('offline-filter-synced'));
+    await tester.ensureVisible(history);
+    await tester.tap(history);
     await tester.pumpAndSettle();
 
     expect(
@@ -209,6 +220,9 @@ void main() {
     await outbox.markSynced('offline-page-live-refresh');
     await tester.pumpAndSettle();
 
+    expect(find.text('Không có giao dịch đang chờ hoặc cần xử lý.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('offline-filter-synced')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Server đã xác nhận'), findsWidgets);
     expect(find.text('Chờ: 0'), findsOneWidget);
     expect(find.text('Đã xác nhận: 1'), findsOneWidget);

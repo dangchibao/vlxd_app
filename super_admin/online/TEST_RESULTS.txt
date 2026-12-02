@@ -1,0 +1,6 @@
+Catalog create/copy incremental production candidate, not full Super Admin.
+Node 22.16.0: 25/25 tests passed (20 prior + 5 new).
+Chromium DOM isolated with mocked API: existing selection/edit/delete, new create form and preview/apply, copy from Bảy Hải to Hai Sóc, 390px no page overflow in tested flows, no JS errors.
+Worker bundle rebuilt and verified. No deployment by author.
+Firebase Auth+Firestore emulator: expanded gate tests actual current rules with local tokens, create, duplicate, idempotence, both directions of copy. NOT run in author environment; mandatory before publishing on user Windows.
+Limits: copy up to five active products per operation, new products only, no images/lots/stock/history, owner destination; catalog scan maximum 2,000 records and 1.5 MB. Cloudflare free CPU and real production sync unverified. Other write functions remain disabled.

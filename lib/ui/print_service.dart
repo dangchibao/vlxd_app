@@ -12,6 +12,77 @@ class PrintService {
   static const invoicePageFormat = PdfPageFormat.a4;
   static Future<pw.ThemeData>? _fontTheme;
 
+  static Future<Uint8List> quotationPdf({
+    required String code,
+    required String issued,
+    required String customer,
+    required List<List<String>> rows,
+    required String shipping,
+    required String discount,
+    required String total,
+  }) async {
+    final fontTheme = await theme();
+    final doc = pw.Document(theme: fontTheme);
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: invoicePageFormat,
+        margin: const pw.EdgeInsets.all(30),
+        build: (_) => [
+          pw.Text(
+            StoreProfile.current.name,
+            style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.Text(
+            'BÁO GIÁ $code',
+            style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.Text(issued),
+          pw.Text('Khách hàng: $customer'),
+          pw.SizedBox(height: 12),
+          pw.TableHelper.fromTextArray(
+            headers: [
+              'Mã',
+              'Hàng hóa',
+              'SL',
+              'ĐVT',
+              'Đơn giá (đ)',
+              'Thành tiền',
+            ],
+            data: rows,
+            headerStyle: pw.TextStyle(
+              fontWeight: pw.FontWeight.bold,
+              fontSize: 9,
+            ),
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            columnWidths: {
+              0: const pw.FlexColumnWidth(1.1),
+              1: const pw.FlexColumnWidth(2.7),
+              2: const pw.FlexColumnWidth(.65),
+              3: const pw.FlexColumnWidth(.7),
+              4: const pw.FlexColumnWidth(1.25),
+              5: const pw.FlexColumnWidth(1.25),
+            },
+            cellAlignments: const {
+              2: pw.Alignment.centerRight,
+              4: pw.Alignment.centerRight,
+              5: pw.Alignment.centerRight,
+            },
+          ),
+          pw.SizedBox(height: 12),
+          pw.Text('Phí giao: $shipping'),
+          pw.Text('Giảm giá: $discount'),
+          pw.Text(
+            'Tổng báo giá: $total',
+            style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Text('Báo giá tham khảo, chưa giữ hàng, chưa thu tiền.'),
+        ],
+      ),
+    );
+    return doc.save();
+  }
+
   /// No catalog fallback: an absent snapshot must remain visibly unknown.
   static String customerSnapshot(Json order) {
     final name = (order['customerName'] as String? ?? '').trim();
@@ -88,7 +159,7 @@ class PrintService {
     final discount = (order['discount'] as num? ?? 0).toInt();
     final ship = (order['ship'] as num? ?? 0).toInt();
     pw.Widget row(String label, int value, {bool bold = false}) => pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 3),
+      padding: pw.EdgeInsets.symmetric(vertical: compact ? 1.5 : 3),
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
@@ -114,15 +185,18 @@ class PrintService {
           row('Tiền hàng', subtotal + discount),
           if (discount > 0) row('Giảm giá', -discount),
           if (ship != 0) row('Phí giao hàng', ship),
-          pw.Divider(color: PdfColors.grey600),
+          if (compact)
+            pw.Divider(color: PdfColors.grey600, height: 7)
+          else
+            pw.Divider(color: PdfColors.grey600),
           row('TỔNG THANH TOÁN', (order['total'] as num).toInt(), bold: true),
           if (!provisional && order['payments'] is List) ...[
-            row('Tổng đã thanh toán', ShopData.collected(order)),
-            row(
-              'Còn nợ đơn này',
-              (order['total'] as int) - ShopData.collected(order),
-              bold: true,
-            ),
+            row('Tổng đã thu', ShopData.collected(order)),
+            if ((order['refund'] as int? ?? 0) > 0)
+              row('Đã hoàn', order['refund'] as int),
+            if (ShopData.retainedOverpayment(order) > 0)
+              row('Tiền thừa còn giữ', ShopData.retainedOverpayment(order)),
+            row('Còn nợ đơn này', ShopData.balanceDue(order), bold: true),
           ],
         ],
       ),
@@ -161,7 +235,7 @@ class PrintService {
           ),
         if (store.phone.isNotEmpty)
           pw.Text('Điện thoại: ${store.phone}', textAlign: pw.TextAlign.center),
-        pw.SizedBox(height: compact ? 6 : 12),
+        pw.SizedBox(height: compact ? 4 : 12),
         pw.Text(
           provisional ? 'PHIẾU TẠM - CHỜ ĐỒNG BỘ' : 'HÓA ĐƠN BÁN HÀNG',
           textAlign: pw.TextAlign.center,
@@ -171,17 +245,17 @@ class PrintService {
           ),
         ),
         if (demo) pw.Text('BẢN THỬ', textAlign: pw.TextAlign.center),
-        pw.SizedBox(height: compact ? 6 : 12),
+        pw.SizedBox(height: compact ? 4 : 12),
         pw.Text('Mã hóa đơn: ${order['id']}'),
         pw.Text('Ngày bán: $when'),
-        pw.SizedBox(height: 5),
+        pw.SizedBox(height: compact ? 3 : 5),
         pw.Text(
           'Khách hàng: $customer',
           style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
         ),
         if (phone.isNotEmpty) pw.Text('Điện thoại: $phone'),
         if (address.isNotEmpty) pw.Text('Địa chỉ: $address'),
-        pw.SizedBox(height: compact ? 8 : 14),
+        pw.SizedBox(height: compact ? 4 : 14),
       ],
     );
   }
@@ -231,14 +305,7 @@ class PrintService {
             demo: demo,
           ),
           pw.TableHelper.fromTextArray(
-            headers: [
-              'STT',
-              'Hàng hóa',
-              'SL',
-              'ĐVT',
-              'Đơn giá',
-              'Thành tiền',
-            ],
+            headers: ['STT', 'Hàng hóa', 'SL', 'ĐVT', 'Đơn giá', 'Thành tiền'],
             data: [
               for (var i = 0; i < lines.length; i++)
                 [
@@ -326,8 +393,17 @@ class PrintService {
     final fonts = fontTheme ?? await theme();
     final doc = pw.Document(theme: fonts);
     final page = pw.Page(
-      pageFormat: PdfPageFormat.roll80,
-      margin: const pw.EdgeInsets.all(4 * PdfPageFormat.mm),
+      // Equal margins center the 64 mm content band on an 80 mm roll.
+      // Keep the safe band inside the 72.1 mm driver width even if left-aligned.
+      // Infinite height is measured by pw.Page, then passed to Printing.layoutPdf.
+      pageFormat: const PdfPageFormat(
+        80 * PdfPageFormat.mm,
+        double.infinity,
+        marginLeft: 8 * PdfPageFormat.mm,
+        marginRight: 8 * PdfPageFormat.mm,
+        marginTop: 3 * PdfPageFormat.mm,
+        marginBottom: 3 * PdfPageFormat.mm,
+      ),
       theme: fonts.copyWith(defaultTextStyle: const pw.TextStyle(fontSize: 9)),
       build: (_) => pw.Column(
         mainAxisSize: pw.MainAxisSize.min,
@@ -341,20 +417,20 @@ class PrintService {
             provisional: provisional,
             demo: demo,
           ),
-          pw.Divider(color: PdfColors.grey600),
+          pw.Divider(color: PdfColors.grey600, height: 7),
           for (var i = 0; i < lines.length; i++) ...[
             pw.Text(
               '${i + 1}. ${lines[i]['name']}',
               style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
             ),
-            pw.SizedBox(height: 3),
+            pw.SizedBox(height: 2),
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Expanded(
                   child: pw.Text(
                     _completeLine(lines[i])
-                        ? '${_saleQuantity(lines[i])} ${_saleUnit(lines[i])}\n× ${_saleUnitPrice(lines[i])}'
+                        ? '${_saleQuantity(lines[i])} ${_saleUnit(lines[i])} × ${_saleUnitPrice(lines[i])}'
                         : '',
                   ),
                 ),
@@ -372,9 +448,9 @@ class PrintService {
                 _roundingNote(lines[i]),
                 style: const pw.TextStyle(fontSize: 8),
               ),
-            pw.SizedBox(height: 7),
+            pw.SizedBox(height: 4),
           ],
-          pw.Divider(color: PdfColors.grey600),
+          pw.Divider(color: PdfColors.grey600, height: 7),
           _totals(order, compact: true, provisional: provisional),
           if (provisional)
             pw.Text(

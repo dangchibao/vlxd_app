@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
@@ -31,20 +32,22 @@ import 'data/sync/auto_sync_coordinator.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kIsWeb &&
-      [
-        TargetPlatform.windows,
-        TargetPlatform.macOS,
-      ].contains(defaultTargetPlatform)) {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
     final window = WindowManager.instance.getCurrent();
     if (window != null) {
       window.minimumSize = const Size(1000, 700).toNative();
-      window.title = 'Quản lý cửa hàng VLXD';
     }
   }
+  await _setDesktopWindowTitle('Quản lý cửa hàng VLXD');
   try {
     const demo = bool.fromEnvironment('DEMO_MODE', defaultValue: false);
     if (demo) {
+      const reviewKey = String.fromEnvironment('DEMO_STORAGE_KEY');
+      if (reviewKey.isNotEmpty) {
+        // Keep accounting drafts and display preferences separate from the installed app.
+        // ignore: deprecated_member_use
+        SharedPreferences.setPrefix('$reviewKey.');
+      }
       final repository = DemoRepository(SharedPreferencesAsync());
       Get.put(ShopController(repository, await repository.load()));
     } else {
@@ -74,6 +77,22 @@ Future<void> main() async {
 bool _switchingStore = false;
 final _configuredFirebaseApps = <String>{};
 final _storeHome = ValueNotifier<Widget?>(null);
+
+Future<void> _setDesktopWindowTitle(String title) async {
+  if (kIsWeb) return;
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    try {
+      await const MethodChannel('vlxd/window').invokeMethod<void>(
+        'setTitle',
+        title,
+      );
+    } on PlatformException catch (error) {
+      debugPrint('Không đổi được tiêu đề cửa sổ: ${error.message}');
+    }
+  } else if (defaultTargetPlatform == TargetPlatform.macOS) {
+    WindowManager.instance.getCurrent()?.title = title;
+  }
+}
 
 void _showStoreSelection() {
   _storeHome.value = StoreSelectionPage(onSelected: _openStore);
@@ -113,14 +132,7 @@ Future<void> _chooseAnotherStore() async {
 Future<void> _openStore(StoreProfile store) async {
   StoreProfile.current = store;
   StoreProfile.chooseAnother = _chooseAnotherStore;
-  if (!kIsWeb &&
-      [
-        TargetPlatform.windows,
-        TargetPlatform.macOS,
-      ].contains(defaultTargetPlatform)) {
-    final window = WindowManager.instance.getCurrent();
-    if (window != null) window.title = 'VLXD ${store.name}';
-  }
+  await _setDesktopWindowTitle('VLXD ${store.name}');
   try {
     const emulator = bool.fromEnvironment('USE_FIREBASE_EMULATOR');
     final options = emulator
@@ -235,6 +247,7 @@ Future<void> _openStore(StoreProfile store) async {
       'ALLOW_PRODUCTION_AUTO_SYNC',
       defaultValue: true,
     );
+    AutoSyncCoordinator? coordinator;
     if (autoSyncEnabled && (emulator || allowProductionAutoSync)) {
       final autoSync = Get.put(
         AutoSyncCoordinator(
@@ -245,14 +258,16 @@ Future<void> _openStore(StoreProfile store) async {
           reconciler: reconciler,
           engine: syncEngine,
           runtime: syncRuntime,
+          canSync: () => Get.isRegistered<SessionController>() &&
+              Get.find<SessionController>().canStartSync,
         ),
         permanent: true,
       );
-      autoSync.start();
+      coordinator = autoSync;
     }
 
     // Giữ nguyên cơ chế đăng nhập hiện có.
-    Get.put(
+    final session = Get.put(
       SessionController(
         auth,
         firestore,
@@ -262,6 +277,10 @@ Future<void> _openStore(StoreProfile store) async {
       ),
     );
 
+    session.onSyncAvailabilityChanged = (ready) {
+      if (ready) coordinator?.checkNow().ignore();
+    };
+    coordinator?.start();
     _storeHome.value = null;
   } catch (error) {
     await _chooseAnotherStore();
