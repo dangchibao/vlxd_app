@@ -84,8 +84,8 @@ tr:hover td { background:#f7faff; }
 td.number { font-variant-numeric:tabular-nums;white-space:nowrap; }
 .mono-cell { font-size:inherit; color:#45627f; white-space:nowrap; }
 .name-cell { min-width:8em;font-weight:550; }
-.table-wrap { width:fit-content;max-width:100%;min-width:0;overflow:auto; border:1px solid #e1e8f1;border-radius:9px;margin:12px 0;max-height:560px; }
-.table-wrap thead { position:sticky;top:0;z-index:1; }
+.table-wrap { display:block;width:100%;max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--border);border-radius:10px;margin:12px 0;max-height:none; }
+.table-wrap thead { position:static; }
 td button { font-size:inherit;padding:5px 10px;min-height:36px;white-space:nowrap; }
 .table-action { color:#185db9;background:#f0f6ff;border-color:#d2e2f9; }
 .paging { display:flex;align-items:center;gap:12px;justify-content:space-between;padding-top:7px; }
@@ -145,7 +145,7 @@ progress { display:block;width:100%;height:12px;accent-color:var(--blue);margin:
 .friendly-facts>div { border:1px solid #e0e8f1;border-radius:7px;background:#fff;padding:10px;min-width:0; }
 .friendly-facts small,.friendly-facts strong { display:block;overflow-wrap:anywhere; }
 .friendly-facts strong { font-size:14px;color:#223c56; }
-.human-detail .table-wrap { max-height:300px; }
+.human-detail .table-wrap { max-height:none; }
 .selected-record { padding:16px;border:1px solid #cbdff6;background:#edf5ff;border-radius:9px;display:grid;gap:5px; }
 .selected-record strong { font-size:19px;color:#194b85; }
 .check-confirm { display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid #cbdff0;background:#f4f9ff;border-radius:8px; }
@@ -270,3 +270,30 @@ progress { display:block;width:100%;height:12px;accent-color:var(--blue);margin:
 .review-change { display:grid; gap:3px; min-width:0; padding:10px 12px; background:#f2f7fc; border-radius:8px; overflow-wrap:anywhere; }
 .review-values { color:#124b81; font-weight:700; font-variant-numeric:tabular-nums; }
 @media(max-width:600px) { .review-changes { grid-template-columns:minmax(0,1fr); } }
+
+/* VLXD shared table layout: desktop only; mobile and print retain their own rules. */
+@media screen and (min-width:768px) {
+  #content, #detail-summary, .stage-body { min-width:0; max-width:100%; }
+  .table-wrap > table {
+    width:100%; min-width:100%; max-width:none; table-layout:auto;
+    font-size:14px; line-height:1.4;
+  }
+  .table-wrap > table :is(th,td) {
+    height:48px; min-width:96px; padding:9px 12px; text-align:center; vertical-align:middle;
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  .table-wrap > table :is(th,td):first-child { min-width:48px; }
+  .table-wrap > table th { font-size:13px; text-wrap:balance; }
+  .table-wrap > table .name-cell { min-width:9em; }
+  .table-wrap > table :is(td.number,.status) { white-space:nowrap; }
+  .table-wrap > table td.mono-cell { white-space:normal; overflow-wrap:anywhere; }
+  .table-wrap > table :is(th,td):has(input[type=checkbox]) { min-width:48px; }
+  .table-wrap > table td button {
+    min-height:36px; padding:7px 12px; white-space:normal; overflow-wrap:normal;
+  }
+  .table-wrap > table td .table-action { min-width:76px; white-space:nowrap; }
+  .table-wrap > table tbody tr:last-child td { border-bottom:0; }
+  .table-wrap :is(button,input,select):focus-visible { outline-offset:-2px; }
+  .paging { flex-wrap:wrap; }
+  .stage-dialog .stage-body > .card { min-width:0; }
+}
