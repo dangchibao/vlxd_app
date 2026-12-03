@@ -21,6 +21,7 @@ import '../controllers/shop_controller.dart';
 import '../controllers/session_controller.dart';
 import '../data/demo_repository.dart';
 import '../data/store_profile.dart';
+import '../data/store_connection.dart';
 import '../data/data_generation.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';

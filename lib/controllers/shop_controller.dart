@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/demo_repository.dart';
 import '../data/firestore_repository.dart';
+import '../data/store_connection.dart';
 import '../data/local/cart_draft_repository.dart';
 import '../data/local/shop_snapshot_cache.dart';
 import '../data/sync/offline_checkout_command.dart';
@@ -27,6 +28,8 @@ class ShopController extends GetxController {
   bool busy = false;
   bool syncing = false;
   String? syncError;
+  StoreReadFailure? readFailure;
+  Future<void> Function(String uid, bool force)? confirmReadToken;
 
   StreamSubscription<Object?>? _subscription;
   Future<void>? _serverRefresh;
@@ -362,6 +365,7 @@ class ShopController extends GetxController {
     catalogSupplierAutoError = null;
     await _subscription?.cancel();
     if (generation != _session) return;
+    _subscription = null;
 
     if (actor?.id != user.id) _clearProductFilters();
     actor = user;
@@ -373,6 +377,7 @@ class ShopController extends GetxController {
     showingOfflineSnapshot = false;
     syncing = true;
     syncError = null;
+    readFailure = null;
     update();
 
     // SessionController has already approved this actor from the user profile.
@@ -385,9 +390,7 @@ class ShopController extends GetxController {
         snapshotAt = cached.at;
         showingOfflineSnapshot = true;
         syncing = false;
-        syncError =
-            'Đang dùng dữ liệu đã lưu trên máy; '
-            'giao dịch mới chỉ được xác nhận khi Firebase đồng bộ.';
+        syncError = 'Đang kết nối lại';
         update();
       }
     } catch (_) {
@@ -397,19 +400,6 @@ class ShopController extends GetxController {
     if (generation != _session) return;
     final live = repository;
     if (live is FirestoreRepository) {
-      _subscription = live.watchServer().listen(
-        (confirmed) {
-          if (generation != _session) return;
-          if (confirmed) {
-            unawaited(refreshFromServer(recheckIfRunning: true));
-          } else if (snapshotAt != null) {
-            markServerUnconfirmed();
-          }
-        },
-        onError: (Object _) {
-          if (generation == _session) markServerUnconfirmed();
-        },
-      );
       unawaited(refreshFromServer());
     } else {
       _subscription = (live as TransactionalShopRepository).watch().listen(
@@ -423,12 +413,14 @@ class ShopController extends GetxController {
     }
   }
 
-  void markServerUnconfirmed() {
+  void markServerUnconfirmed([StoreReadFailure? failure]) {
     if (actor == null) return;
-    showingOfflineSnapshot = snapshotAt != null;
+    if (failure != null) readFailure = failure;
+    showingOfflineSnapshot = snapshotAt != null &&
+        !StoreReadFailure.accessDenied(readFailure?.code ?? '');
     syncing = false;
     syncError = showingOfflineSnapshot
-        ? 'Chưa kết nối được Firebase. Đang xem dữ liệu đã xác nhận lần trước.'
+        ? 'Đang kết nối lại'
         : 'Chưa tải được dữ liệu cửa hàng từ Firebase.';
     update();
   }
@@ -452,8 +444,17 @@ class ShopController extends GetxController {
   Future<void> _pullFromServer(Actor user, int generation) async {
     try {
       final live = repository;
+      final token = confirmReadToken;
       final confirmed = live is FirestoreRepository
-          ? await live.loadConfirmed()
+          ? token == null
+              ? await live.loadConfirmed()
+              : await readStoreWithRetry(
+                  token: (force) => token(user.id, force),
+                  read: (timeout) => live.loadConfirmed(timeout: timeout),
+                  step: 'Tải dữ liệu cửa hàng',
+                  isCurrent: () => generation == _session,
+                  onFailure: StoreConnectionLog.add,
+                )
           : (data: await live.load(), revision: null);
       if (generation != _session) return;
       if (busy) {
@@ -461,8 +462,13 @@ class ShopController extends GetxController {
       } else {
         _applyServerSnapshot(user, confirmed.data, revision: confirmed.revision);
       }
-    } catch (_) {
-      if (generation == _session) markServerUnconfirmed();
+      if (live is FirestoreRepository) _watchConfirmed(live, generation);
+    } catch (error) {
+      if (generation == _session) {
+        markServerUnconfirmed(error is StoreReadFailure
+            ? error
+            : StoreReadFailure('Tải dữ liệu cửa hàng', StoreReadFailure.codeOf(error)));
+      }
     } finally {
       if (generation == _session) {
         _serverRefresh = null;
@@ -470,6 +476,29 @@ class ShopController extends GetxController {
         _drainServerRefresh();
       }
     }
+  }
+
+  void _watchConfirmed(FirestoreRepository live, int generation) {
+    if (_subscription != null) return;
+    var first = true;
+    _subscription = live.watchServer().listen((confirmed) {
+      if (generation != _session) return;
+      // Recheck the first event too, to catch writes between load and listen.
+      if (confirmed) {
+        unawaited(refreshFromServer(recheckIfRunning: true));
+      } else if (!first && snapshotAt != null) {
+        markServerUnconfirmed();
+      }
+      first = false;
+    }, onError: (Object error) {
+      if (generation != _session) return;
+      final failure = StoreReadFailure('Theo dõi dữ liệu cửa hàng', StoreReadFailure.codeOf(error));
+      StoreConnectionLog.add(failure);
+      if (!StoreReadFailure.accessDenied(failure.code)) markServerUnconfirmed(failure);
+      unawaited(refreshFromServer());
+    }, onDone: () {
+      if (generation == _session) _subscription = null;
+    }, cancelOnError: false);
   }
 
   void _drainServerRefresh() {
@@ -484,6 +513,7 @@ class ShopController extends GetxController {
     showingOfflineSnapshot = false;
     syncing = false;
     syncError = null;
+    readFailure = null;
     update();
     _scheduleCatalogSupplierCodes();
     // Server data only. Outbox and drafts are stored independently.
@@ -520,6 +550,7 @@ class ShopController extends GetxController {
 
     syncing = false;
     syncError = null;
+    readFailure = null;
 
     update();
   }

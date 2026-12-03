@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:flutter/widgets.dart';
 
 import '../data/firestore_repository.dart';
+import '../data/store_connection.dart';
 import '../data/sync/browser_connection.dart';
 
 import '../domain/shop.dart';
@@ -52,7 +53,9 @@ class SessionController extends GetxController with WidgetsBindingObserver {
     this.shop, {
     this.cache,
     this.storeId = 'bay-hai',
-  });
+  }) {
+    shop.confirmReadToken = _confirmReadToken;
+  }
 
   Future<Json?> _readOfflineProfile(String uid) async {
     try {
@@ -68,7 +71,7 @@ class SessionController extends GetxController with WidgetsBindingObserver {
           profile['active'] != true ||
           profile['mustChangePassword'] != false ||
           !['owner', 'sales'].contains(profile['role'])) {
-        await cache?.clear(uid);
+        await cache?.saveProfile(uid, {'active': false});
       } else {
         await cache?.saveProfile(uid, {
           'active': true,
@@ -93,6 +96,7 @@ class SessionController extends GetxController with WidgetsBindingObserver {
   bool mustChangePassword = false;
 
   String? error;
+  StoreReadFailure? connectionFailure;
 
   int _generation = 0;
   int _profileEpoch = 0;
@@ -172,6 +176,8 @@ class SessionController extends GetxController with WidgetsBindingObserver {
     ++_profileEpoch;
 
     await _profile?.cancel();
+    if (generation != _generation) return;
+    _profile = null;
 
     _closeProtectedRoutes();
 
@@ -180,6 +186,8 @@ class SessionController extends GetxController with WidgetsBindingObserver {
     if (generation != _generation) return;
 
     mustChangePassword = false;
+    connectionFailure = null;
+    error = null;
     loading = user != null;
 
     _notifyStateChanged();
@@ -190,32 +198,14 @@ class SessionController extends GetxController with WidgetsBindingObserver {
       return;
     }
 
-    _profile = profiles
-        .doc(user.uid)
-        .snapshots(includeMetadataChanges: true)
-        .listen(
-          (snapshot) => _acceptProfile(user, generation, snapshot),
-          onError: (Object e) async {
-            if (generation != _generation) return;
-
-            mustChangePassword = false;
-
-            final epoch = ++_profileEpoch;
-
-            _closeProtectedRoutes();
-
-            await shop.clearSession();
-
-            if (epoch != _profileEpoch || generation != _generation) {
-              return;
-            }
-
-            error = readableError(e);
-            loading = false;
-
-            _notifyStateChanged();
-          },
-        );
+    final cached = await _readOfflineProfile(user.uid);
+    if (generation != _generation) return;
+    if (cached?['active'] == true &&
+        cached?['mustChangePassword'] == false &&
+        ['owner', 'sales'].contains(cached?['role'])) {
+      await _acceptProfile(user, generation, cached, fromCache: true);
+    }
+    if (generation != _generation) return;
     _refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       final state = WidgetsBinding.instance.lifecycleState;
       if (state == null || state == AppLifecycleState.resumed) {
@@ -228,27 +218,14 @@ class SessionController extends GetxController with WidgetsBindingObserver {
   Future<void> _acceptProfile(
     User user,
     int generation,
-    DocumentSnapshot<Json> snapshot,
-  ) async {
-    if (generation != _generation || snapshot.metadata.hasPendingWrites) return;
-    final fromCache = snapshot.metadata.isFromCache;
-    if (fromCache && shop.actor?.id == user.uid) return;
+    Json? p, {
+    bool fromCache = false,
+  }) async {
+    if (generation != _generation || auth.currentUser?.uid != user.uid) return;
     final epoch = ++_profileEpoch;
-    final p = fromCache ? await _readOfflineProfile(user.uid) : snapshot.data();
-    if (generation != _generation || epoch != _profileEpoch) return;
     if (!fromCache) await _updateCachedProfile(user.uid, p);
     if (generation != _generation || epoch != _profileEpoch) return;
-
-    // Wait for server authorization if no local lease exists.
-    if (fromCache && p == null) {
-      loading = false;
-      error = 'Cần kết nối mạng để xác nhận quyền trên thiết bị này.';
-      await shop.clearSession();
-      if (generation == _generation && epoch == _profileEpoch) {
-        _notifyStateChanged();
-      }
-      return;
-    }
+    connectionFailure = null;
 
     if (p == null ||
         p['active'] != true ||
@@ -322,39 +299,81 @@ class SessionController extends GetxController with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _confirmReadToken(String uid, bool force) async {
+    final current = auth.currentUser ??
+        await auth.authStateChanges()
+            .timeout(const Duration(seconds: 8))
+            .firstWhere((user) => user != null);
+    if (current?.uid != uid) {
+      throw FirebaseAuthException(code: 'unauthenticated');
+    }
+    final token = await current!.getIdToken(force);
+    if (token == null || token.isEmpty || auth.currentUser?.uid != uid) {
+      throw FirebaseAuthException(code: 'unauthenticated');
+    }
+  }
+
   Future<void> _verifyAndRefresh(User user, int generation) async {
     final epoch = _profileEpoch;
+    bool current() => generation == _generation &&
+        (auth.currentUser?.uid ?? user.uid) == user.uid;
     try {
-      final profile = await FirestoreRepository.readServerSnapshot(
-        profiles.doc(user.uid).get(const GetOptions(source: Source.server)),
-        (snapshot) => snapshot.metadata,
+      final profile = await readStoreWithRetry(
+        token: (force) => _confirmReadToken(user.uid, force),
+        read: (timeout) => FirestoreRepository.readServerSnapshot(
+          profiles.doc(user.uid).get(const GetOptions(source: Source.server)),
+          (snapshot) => snapshot.metadata,
+          timeout: timeout,
+        ),
+        step: 'Kiểm tra quyền cửa hàng',
+        isCurrent: current,
+        onFailure: StoreConnectionLog.add,
       );
-      if (generation != _generation || auth.currentUser?.uid != user.uid) {
-        return;
-      }
+      if (!current()) return;
       if (epoch == _profileEpoch) {
-        await _acceptProfile(user, generation, profile);
+        await _acceptProfile(user, generation, profile.data());
       }
-      if (generation == _generation && canStartSync) {
-        await shop.refreshFromServer();
-      }
-    } catch (e) {
-      if (generation != _generation || epoch != _profileEpoch) return;
-      if (e is FirebaseException &&
-          (e.code == 'permission-denied' || e.code == 'unauthenticated')) {
-        final failureEpoch = ++_profileEpoch;
+      if (!current()) return;
+      _watchProfile(user, generation);
+      if (canStartSync) await shop.refreshFromServer();
+    } on StoreReadFailure catch (failure) {
+      if (!current() || epoch != _profileEpoch) return;
+      final denied = StoreReadFailure.accessDenied(failure.code);
+      if (denied) {
         _closeProtectedRoutes();
         await _updateCachedProfile(user.uid, null);
-        if (generation != _generation || failureEpoch != _profileEpoch) return;
+        if (!current() || epoch != _profileEpoch) return;
         await shop.clearSession();
-        if (generation != _generation || failureEpoch != _profileEpoch) return;
-        error = readableError(e);
+        if (!current() || epoch != _profileEpoch) return;
+      }
+      if (shop.actor != null) {
+        shop.markServerUnconfirmed(failure);
+      } else {
+        connectionFailure = failure;
         loading = false;
         _notifyStateChanged();
-      } else {
-        shop.markServerUnconfirmed();
       }
     }
+  }
+
+  void _watchProfile(User user, int generation) {
+    if (_profile != null) return;
+    _profile = profiles.doc(user.uid).snapshots(includeMetadataChanges: true).listen(
+      (snapshot) {
+        if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) return;
+        unawaited(_acceptProfile(user, generation, snapshot.data()));
+      },
+      onError: (Object error) {
+        if (generation != _generation) return;
+        StoreConnectionLog.add(StoreReadFailure(
+          'Theo dõi quyền cửa hàng', StoreReadFailure.codeOf(error),
+        ));
+        unawaited(refreshFromServer());
+      },
+      onDone: () {
+        if (generation == _generation) _profile = null;
+      },
+    );
   }
 
   @override
@@ -371,6 +390,7 @@ class SessionController extends GetxController with WidgetsBindingObserver {
   Future<void> signIn(String account, String password) async {
     loading = true;
     error = null;
+    connectionFailure = null;
 
     _notifyStateChanged();
 

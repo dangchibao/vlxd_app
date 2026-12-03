@@ -1,6 +1,21 @@
 # Tiến độ VLXD Hai Sóc – Bảy Hải
 
-Cập nhật: **02/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
+Cập nhật: **03/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
+
+## Phát hành chính thức 1.0.18+19 — 03/12/2026
+
+- Web/PWA trên `vlxd-bay-hai.web.app` trả đúng version và manifest `75D8DA61BAD3AEA7D0491734`. Chỉ triển khai Hosting. Giữ chế độ gửi Outbox thủ công.
+- Đã tạo `release/installers/VLXD_App_Setup_1.0.18.exe` và cập nhật máy Windows hiện tại. Phiên bản đã cài là 1.0.18+19, mã ứng dụng khớp bản build. Theo yêu cầu, lượt phát hành này bỏ qua chạy lại test nghiệp vụ.
+
+## Khôi phục kết nối Firebase trên Web/PWA — 03/12/2026
+
+- [Preview điện thoại dùng Firebase staging](https://vlxd-staging--firebase-reconnect-y4rde3u6.web.app/index.html) đến 12:52 ngày 10/12/2026 (GMT+7). Gói `A1A6EE94FE859D59221E6F21` chạy độc lập với PC, dùng Auth và Firestore của `vlxd-staging`. Tái tạo bằng `tools/build-web-offline.ps1 -Staging -Output .qa/firebase-staging-mobile/public`. Dùng tài khoản mẫu vai trò bán hàng và dữ liệu QA sẵn có của hai cửa hàng.
+- Rules staging bổ sung `businessEntries` vào danh sách đọc của nhân sự có quyền tại cửa hàng. Đã xác nhận tài khoản mẫu đọc được ở cả hai cửa hàng và truy cập ẩn danh bị từ chối. Edge mô phỏng điện thoại 390 px đã đăng nhập, tải dữ liệu và hiện trạng thái đồng bộ ở cả Bảy Hải lẫn Hai Sóc khi chặn localhost/production. Analyze sạch, 7 test làm mới dữ liệu đạt. Billing staging tắt. Chưa thử thiết bị vật lý. Kết quả tại `.qa/firebase-staging-mobile`.
+
+- Chờ UID/token trước khi đọc quyền và dữ liệu cửa hàng. Lần đầu giới hạn 25 giây, lỗi tạm thời thử lại sau 2/5/10 giây. Lỗi quyền/xác thực làm mới token một lần và đọc lại một lần. Dữ liệu Drift theo UID/cửa hàng mở với banner kết nối lại khi hồ sơ còn hiệu lực. Xác nhận bị từ chối sẽ khóa hiển thị và giữ dữ liệu nghiệp vụ trong bộ nhớ lưu trữ. Có thử lại, chi tiết mã/bước và nhật ký cục bộ tối đa 50 dòng.
+- FlutterFire Web dùng bộ nhớ và bật tự phát hiện long polling; Drift vẫn giữ dữ liệu offline. Hosting bổ sung no-cache cho các tệp khởi động/version và Web báo khi service worker mới đang chờ. Bản kiểm thử dùng Firebase Emulator để tách khỏi production.
+- Analyze sạch, 477 Flutter test và 3 test Service Worker đạt. Edge xác nhận Bảy Hải và Hai Sóc đều mở lại dữ liệu Drift khi chặn Firestore và làm mới sau khi lấy focus.
+- Đã phát hành [preview Firebase reconnect](https://vlxd-bay-hai--firebase-reconnect-8vu0vkiw.web.app/index.html), hết hạn 12:22 ngày 10/12/2026 (GMT+7). Manifest `A831BF37040CBC375814E2F3` và mã Flutter tải về khớp với gói đã kiểm thử. Edge trên máy chạy Auth/Firestore Emulator đăng nhập và tải dữ liệu mẫu của cả hai cửa hàng sau khi cho phép truy cập mạng cục bộ. Manifest kênh chính trước và sau đều là `FC40E6AA125D6353A4B42381`. Bằng chứng triển khai ở `.qa/firebase-reconnect-preview/published.json`.
 
 ## Phát hành VLXD 1.0.17+18 — 02/12/2026
 

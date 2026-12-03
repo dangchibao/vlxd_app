@@ -14,6 +14,13 @@ class FirebaseGate extends StatelessWidget {
         if (session.mustChangePassword) {
           return const PasswordPage(requiredChange: true);
         }
+        if (session.connectionFailure case final failure?) {
+          return _StoreConnectionPage(
+            session: session,
+            message: 'Chưa xác nhận được quyền vào cửa hàng.',
+            failure: failure,
+          );
+        }
         if (shop.actor != null) {
           if (shop.syncing) {
             return const Scaffold(
@@ -30,28 +37,10 @@ class FirebaseGate extends StatelessWidget {
             );
           }
           if (shop.syncError != null && !shop.showingOfflineSnapshot) {
-            return Scaffold(
-              appBar: AppBar(title: const Text('Kết nối cửa hàng')),
-              body: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(shop.syncError!, textAlign: TextAlign.center),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: session.refreshFromServer,
-                        child: const Text('Thử đồng bộ lại'),
-                      ),
-                      TextButton(
-                        onPressed: session.signOut,
-                        child: const Text('Đăng xuất'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            return _StoreConnectionPage(
+              session: session,
+              message: shop.syncError!,
+              failure: shop.readFailure,
             );
           }
           return const ShopShell();
@@ -60,6 +49,74 @@ class FirebaseGate extends StatelessWidget {
       },
     ),
   );
+}
+
+class _StoreConnectionPage extends StatelessWidget {
+  const _StoreConnectionPage({
+    required this.session,
+    required this.message,
+    required this.failure,
+  });
+
+  final SessionController session;
+  final String message;
+  final StoreReadFailure? failure;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Kết nối cửa hàng')),
+    body: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message, textAlign: TextAlign.center),
+            if (failure != null)
+              Text(failure.toString(), textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: session.refreshFromServer,
+              child: const Text('Thử lại'),
+            ),
+            TextButton(
+              onPressed: () => _copyStoreConnection(context, failure),
+              child: const Text('Sao chép chi tiết'),
+            ),
+            TextButton(
+              onPressed: session.signOut,
+              child: const Text('Đăng xuất'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _copyStoreConnection(BuildContext context, StoreReadFailure? failure) async {
+  final details = await StoreConnectionLog.details(failure);
+  if (!context.mounted) return;
+  try {
+    await Clipboard.setData(ClipboardData(text: details));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đã sao chép chi tiết')),
+      );
+    }
+  } catch (_) {
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Chi tiết kết nối'),
+        content: SingleChildScrollView(child: SelectableText(details)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Đóng')),
+        ],
+      ),
+    );
+  }
 }
 
 class FirebaseLoginPage extends StatefulWidget {

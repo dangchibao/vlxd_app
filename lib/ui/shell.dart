@@ -190,21 +190,31 @@ class ShopShell extends StatelessWidget {
                                   !c.isLive
                                       ? 'DỮ LIỆU MẪU • Lưu trên thiết bị này'
                                       : [
-                                          if (c.refreshing)
+                                          if (c.showingOfflineSnapshot)
+                                            'Đang kết nối lại'
+                                          else if (c.refreshing)
                                             'Đang kiểm tra Firebase…'
                                           else if (c.syncError != null)
                                             c.syncError!
                                           else if (c.lastServerSyncAt != null)
                                             'Đã đồng bộ dữ liệu',
+                                          if (c.readFailure case final failure?)
+                                            failure.toString(),
                                           if (c.snapshotAt case final at?)
                                             'Dữ liệu xác nhận lúc ${DateFormat('dd/MM HH:mm:ss').format(at)}',
                                         ].join(' • '),
                                   style: const TextStyle(fontSize: 12, height: 1.25),
                                 ),
                               ),
+                              if (c.isLive && c.readFailure != null)
+                                IconButton(
+                                  tooltip: 'Sao chép chi tiết',
+                                  onPressed: () => _copyStoreConnection(context, c.readFailure),
+                                  icon: const Icon(Icons.copy_outlined, size: 18),
+                                ),
                               if (c.isLive)
                                 IconButton(
-                                  tooltip: 'Đồng bộ dữ liệu ngay',
+                                  tooltip: c.showingOfflineSnapshot ? 'Thử lại' : 'Đồng bộ dữ liệu ngay',
                                   onPressed: c.busy || c.refreshing
                                       ? null
                                       : () => Get.find<SessionController>().refreshFromServer(),

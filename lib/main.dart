@@ -135,6 +135,11 @@ Future<void> _openStore(StoreProfile store) async {
   await _setDesktopWindowTitle('VLXD ${store.name}');
   try {
     const emulator = bool.fromEnvironment('USE_FIREBASE_EMULATOR');
+    const staging = bool.fromEnvironment('USE_FIREBASE_STAGING');
+    const stagingKey = String.fromEnvironment('STAGING_WEB_API_KEY');
+    if (staging && (!kIsWeb || emulator || stagingKey.isEmpty)) {
+      throw StateError('Cấu hình Web staging không hợp lệ.');
+    }
     final options = emulator
         ? const FirebaseOptions(
             apiKey: 'emulator-only-api-key',
@@ -142,8 +147,16 @@ Future<void> _openStore(StoreProfile store) async {
             messagingSenderId: '123',
             projectId: 'demo-vlxd-tests',
           )
+        : staging
+        ? const FirebaseOptions(
+            apiKey: stagingKey,
+            appId: '1:469576394939:web:433e77d83f47d1a522a19e',
+            messagingSenderId: '469576394939',
+            projectId: 'vlxd-staging',
+            authDomain: 'vlxd-staging.firebaseapp.com',
+          )
         : DefaultFirebaseOptions.currentPlatform;
-    if (!emulator && options.projectId != 'vlxd-bay-hai') {
+    if (!emulator && !staging && options.projectId != 'vlxd-bay-hai') {
       throw StateError('Firebase project ID không khớp vlxd-bay-hai.');
     }
     // Use the default Firebase app in both modes. Some Firebase plugins
@@ -163,11 +176,17 @@ Future<void> _openStore(StoreProfile store) async {
     // Separate Auth persistence and SDK caches as well as Firestore paths.
     // Keep DEFAULT configured for plugins that resolve it internally.
     for (final target in {defaultApp.name: defaultApp, app.name: app}.values) {
+      if (target.options.projectId != options.projectId) {
+        throw StateError('Ứng dụng Firebase đang mở thuộc dự án khác.');
+      }
       if (_configuredFirebaseApps.contains(target.name)) continue;
       final targetFirestore = FirebaseFirestore.instanceFor(app: target);
-      if (!kIsWeb) {
-        targetFirestore.settings = const Settings(persistenceEnabled: false);
-      }
+      // Drift owns the durable per-store snapshot. Firestore uses memory on
+      // Web even when browser IndexedDB persistence is unavailable.
+      targetFirestore.settings = const Settings(
+        persistenceEnabled: false,
+        webExperimentalAutoDetectLongPolling: kIsWeb ? true : null,
+      );
       if (emulator) {
         const host = String.fromEnvironment(
           'FIREBASE_EMULATOR_HOST',

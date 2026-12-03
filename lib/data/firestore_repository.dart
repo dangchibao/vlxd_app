@@ -59,10 +59,11 @@ class FirestoreRepository implements TransactionalShopRepository {
 
   static Future<T> readServerSnapshot<T>(
     Future<T> read,
-    SnapshotMetadata Function(T) metadata,
-  ) async {
+    SnapshotMetadata Function(T) metadata, {
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
     try {
-      final snapshot = await read.timeout(const Duration(seconds: 12));
+      final snapshot = await read.timeout(timeout);
       requireServerSnapshot(metadata(snapshot));
       return snapshot;
     } on TimeoutException {
@@ -74,17 +75,20 @@ class FirestoreRepository implements TransactionalShopRepository {
     }
   }
 
-  Future<DocumentSnapshot<Json>> _serverMeta() => readServerSnapshot(
+  Future<DocumentSnapshot<Json>> _serverMeta({
+    Duration timeout = const Duration(seconds: 12),
+  }) => readServerSnapshot(
     meta.get(const GetOptions(source: Source.server)),
     (s) => s.metadata,
+    timeout: timeout,
   );
 
   Future<({ShopData data, int revision, String? generation, int adminEpoch})>
-  _read() async {
+  _read({Duration timeout = const Duration(seconds: 12)}) async {
     // Queries are outside the transaction; the double-read detects intervening
     // commits. The transaction below compares the same revision before writes.
     for (var retry = 0; retry < 5; retry++) {
-      final before = await _serverMeta();
+      final before = await _serverMeta(timeout: timeout);
       final revision = (before.data()?['revision'] as int?) ?? 0;
       final generation = before.data()?['generation'] as String?;
       final adminEpoch = parseAdminEpoch(before.data()?['adminEpoch']);
@@ -115,6 +119,7 @@ class FirestoreRepository implements TransactionalShopRepository {
           return readServerSnapshot(
             query.get(const GetOptions(source: Source.server)),
             (s) => s.metadata,
+            timeout: timeout,
           );
         }),
       );
@@ -122,7 +127,7 @@ class FirestoreRepository implements TransactionalShopRepository {
         0,
         (totalRows, snapshot) => totalRows + snapshot.docs.length,
       );
-      final after = await _serverMeta();
+      final after = await _serverMeta(timeout: timeout);
       if (revision != ((after.data()?['revision'] as int?) ?? 0) ||
           generation != after.data()?['generation'] ||
           adminEpoch != parseAdminEpoch(after.data()?['adminEpoch'])) {
@@ -185,8 +190,10 @@ class FirestoreRepository implements TransactionalShopRepository {
   @override
   Future<ShopData> load() async => (await loadConfirmed()).data;
 
-  Future<({ShopData data, int revision})> loadConfirmed() async {
-    final result = await _read();
+  Future<({ShopData data, int revision})> loadConfirmed({
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    final result = await _read(timeout: timeout);
     return (data: result.data, revision: result.revision);
   }
 

@@ -20,11 +20,13 @@ void Function() listenForBrowserConnection({
   }).toJS;
   _addListener('visibilitychange'.toJS, visibility);
   _addListener('online'.toJS, online);
+  _addListener('focus'.toJS, online);
   _addListener('offline'.toJS, offline);
   _addListener('pageshow'.toJS, online);
   return () {
     _removeListener('visibilitychange'.toJS, visibility);
     _removeListener('online'.toJS, online);
+    _removeListener('focus'.toJS, online);
     _removeListener('offline'.toJS, offline);
     _removeListener('pageshow'.toJS, online);
   };
