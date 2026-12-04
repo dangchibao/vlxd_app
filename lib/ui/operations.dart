@@ -1070,7 +1070,13 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                       future: unsettled,
                       builder: (context, snapshot) => snapshot.data != true
                           ? const SizedBox.shrink()
-                          : _unsettledReceiptNotice(ctx),
+                          : _unsettledNotice(
+                              ctx,
+                              'Máy này còn giao dịch chưa xác nhận. Phiếu có '
+                              'công nợ chỉ lưu được sau khi xử lý xong. Không '
+                              'nhập lại phiếu đã gửi.',
+                              const ValueKey('receipt-open-sync-status'),
+                            ),
                     ),
                   if (p.hasPackConversion) ...[
                     SegmentedButton<String>(
@@ -1299,7 +1305,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                   unverified = error;
                   if (ctx.mounted) Navigator.pop(ctx, false);
                 } catch (error) {
-                  if (ctx.mounted) set(() { saving = false; saveError = _saveErrorText(error); });
+                  if (ctx.mounted) set(() { saving = false; saveError = _saveFailureText(error); });
                 }
               },
               child: Text(
@@ -1315,29 +1321,10 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
     }
     if (unverified != null && context.mounted) {
       final code = readableDocumentCode('PN', 'receipt-$operationId');
-      await safeDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Phiếu $code chưa xác minh'),
-          content: SingleChildScrollView(child: Text(unverified!.message)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Đóng'),
-            ),
-            FilledButton(
-              key: const ValueKey('open-sync-status'),
-              onPressed: () {
-                final navigator = Navigator.of(ctx);
-                navigator.pop();
-                navigator.push(
-                  MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
-                );
-              },
-              child: const Text('Mở trạng thái đồng bộ'),
-            ),
-          ],
-        ),
+      await _showUnverified(
+        context,
+        'Phiếu $code chưa xác minh',
+        unverified!.message,
       );
     }
     return saved == true;
@@ -1348,24 +1335,6 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
   }
 }
 
-Widget _unsettledReceiptNotice(BuildContext context) => Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-    hint(
-      'Máy này còn giao dịch chưa xác nhận. Phiếu có công nợ chỉ lưu được sau '
-      'khi xử lý xong. Không nhập lại phiếu đã gửi.',
-      color: const Color(0xFF8A3B00),
-    ),
-    TextButton.icon(
-      key: const ValueKey('receipt-open-sync-status'),
-      onPressed: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
-      ),
-      icon: const Icon(Icons.cloud_sync_outlined),
-      label: const Text('Mở trạng thái đồng bộ'),
-    ),
-  ],
-);
 
 Future<void> inspectStock(BuildContext context, Product p) async {
   if (p.lots.isEmpty) return;

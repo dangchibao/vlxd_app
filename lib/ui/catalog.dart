@@ -1428,7 +1428,7 @@ Future<bool> editProduct(
                                           : () async {
                                               final item = c.data.products.where((v) => v.id == suggestion.product.id).firstOrNull;
                                               if (item == null || !item.active || item.deleted || item.archivedFromLists) {
-                                                set(() => saveError = 'Hàng hóa đã ngừng bán hoặc bị ẩn. Khôi phục mã hàng trước khi nhập.');
+                                                set(() => saveError = 'Chưa lưu. Hàng hóa đã ngừng bán hoặc bị ẩn. Khôi phục mã hàng trước khi nhập.');
                                                 return;
                                               }
                                               final received = await receiveStock(ctx, item);
@@ -1899,7 +1899,7 @@ Future<bool> editProduct(
                       });
                       if (ctx.mounted) Navigator.pop(ctx, true);
                     } catch (error) {
-                      if (ctx.mounted) set(() { saving = false; saveError = _saveErrorText(error); });
+                      if (ctx.mounted) set(() { saving = false; saveError = _saveFailureText(error); });
                     }
                   },
             child: Text(saving ? 'Đang lưu…' : original != null ? 'Lưu thay đổi' : receiveNow ? 'Nhập hàng' : 'Lưu sản phẩm'),

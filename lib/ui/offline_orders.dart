@@ -15,7 +15,7 @@ import '../data/sync/firebase_request_verifier.dart';
 import '../data/sync/manual_outbox.dart';
 import '../domain/business_ledger.dart';
 import '../domain/shop.dart' show lineMoney;
-import 'app.dart' show readableDocumentCode;
+import 'app.dart' show moneyVoucherCode, readableDocumentCode;
 
 /// Các giao dịch đã lưu trên thiết bị. Chỉ gửi, bỏ hoặc đóng một bản ghi khi
 /// người dùng yêu cầu đúng bản ghi đó, qua [ManualOutbox]. Không xóa bản ghi.
@@ -58,6 +58,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   bool _canSend(PendingOperation row) =>
       _canAct &&
       !OutboxRepository.isConflict(row) &&
+      (row.operationType != OfflineBookOperation.money ||
+          OfflineBookOperation.decode(row).resendable) &&
       (row.status == 'failed' || (row.status == 'pending' && _manualOnly));
 
   String _sendLabel(PendingOperation row) =>
@@ -130,6 +132,15 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   }
 
   String _sendNote(PendingOperation row) {
+    if (row.operationType == OfflineBookOperation.money) {
+      final command = OfflineBookOperation.decode(row);
+      return 'Chứng từ ${_slipCode(command)} được gửi đúng nội dung đã lưu: giữ '
+          'mã, số tiền, quỹ và ngày ${_isoDay(command.entry!.date)}. Máy chủ '
+          'được kiểm tra trước: nếu đã có thì không ghi thêm. Không ghi nếu quỹ '
+          'đã được đặt số dư hoặc kiểm tra, công nợ hay kỳ lương đã đổi, hoặc đã '
+          'có chứng từ giống được ghi sau đó.\n\nKhông gửi nếu khoản này đã được '
+          'ghi tay, kể cả trên máy khác.';
+    }
     if (row.operationType != OfflineBookOperation.paidReceipt) {
       return 'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
           'giữ nguyên mã. Máy chủ được kiểm tra trước: nếu đã có thì không gửi '
@@ -221,21 +232,22 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   /// Chủ cửa hàng khóa mã một phiếu nhập máy chủ chưa ghi.
   Future<void> _lock(PendingOperation row) => _act(() async {
     final command = OfflineBookOperation.decode(row);
+    final noun = command.noun;
     final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => _ReasonDialog(
-        title: 'Khóa mã phiếu ${_receiptCode(command)}',
+        title: 'Khóa mã $noun ${_slipCode(command)}',
         fieldLabel: 'Lý do khóa mã',
         fieldKey: const ValueKey('lock-offline-reason'),
         confirmKey: const ValueKey('confirm-offline-lock'),
         confirmLabel: 'Khóa mã và đóng',
-        children: const [
+        children: [
           Text(
-            'Máy chủ được kiểm tra trước. Nếu đã có phiếu thì chỉ xác nhận, '
+            'Máy chủ được kiểm tra trước. Nếu đã có $noun thì chỉ xác nhận, '
             'không khóa. Nếu chưa có, máy chủ ghi một dòng nhật ký chiếm mã '
-            'phiếu: phiếu này không bao giờ ghi được nữa, kể cả yêu cầu đang '
-            'đến muộn.\n\nKhóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng '
-            'đã về, hãy lập phiếu nhập mới sau khi khóa.',
+            '$noun: $noun này không bao giờ ghi được nữa, kể cả yêu cầu đang '
+            'đến muộn.\n\n'
+            '${command.isMoney ? 'Khóa mã không đổi quỹ, công nợ hay lương. Nếu khoản tiền đã thực hiện, hãy lập chứng từ mới sau khi khóa.' : 'Khóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng đã về, hãy lập phiếu nhập mới sau khi khóa.'}',
           ),
         ],
       ),
@@ -247,6 +259,56 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
 
   String _receiptCode(OfflineBookOperation command) =>
       readableDocumentCode('PN', 'receipt-${command.id}');
+
+  String _slipCode(OfflineBookOperation command) => command.isMoney
+      ? moneyVoucherCode(command.entry!.kind, command.id)
+      : _receiptCode(command);
+
+  String _fundName(String method) =>
+      method == 'bank' ? 'Ngân hàng' : 'Tiền mặt';
+
+  /// What was stored on this device; nothing is recalculated from newer data.
+  List<String> _moneyLines(OfflineBookOperation command) {
+    final slip = command.entry!;
+    final bill = slip.kind == 'supplierPay'
+        ? BusinessLedger.of(
+            Get.find<ShopController>().data,
+            'supplierBill',
+          ).where((row) => row['id'] == slip.ref).firstOrNull
+        : null;
+    return [
+      'Loại: ${command.label}',
+      'Nội dung: ${slip.label}',
+      'Số tiền: ${_money(slip.amount)}',
+      slip.kind == 'fundTransfer'
+          ? 'Chuyển từ ${_fundName(slip.method)}'
+          : 'Quỹ: ${_fundName(slip.method)}',
+      if (slip.kind == 'supplierPay') ...[
+        if (bill != null)
+          'Phiếu nhập: ${readableDocumentCode('PN', bill['ref'])}',
+        'Còn phải trả lúc lập: ${_money(slip.due!)}',
+      ],
+      if (slip.kind == 'salaryPay') ...[
+        'Kỳ lương: ${slip.party}',
+        'Đã chi lúc lập: ${_money(slip.advance!)} / ${_money(slip.salary!)}',
+      ],
+      'Ngày chứng từ: ${_isoDay(slip.date)}',
+      if (slip.note.trim().isNotEmpty) 'Ghi chú: ${slip.note.trim()}',
+      'Lập lúc: ${_date(slip.createdAt)}',
+    ];
+  }
+
+  String _unverifiedWarning(OfflineBookOperation command) => !command.isMoney
+      ? 'CHƯA XÁC MINH: máy chủ có thể đã ghi phiếu này. Không nhập lại. Hãy '
+            'kiểm tra trước, rồi gửi lại đúng phiếu này hoặc để chủ cửa hàng '
+            'khóa mã.'
+      : command.resendable
+      ? 'CHƯA XÁC MINH: máy chủ có thể đã ghi chứng từ này. Không lập lại. Hãy '
+            'kiểm tra trước, rồi gửi lại đúng chứng từ này hoặc để chủ cửa hàng '
+            'khóa mã.'
+      : 'CHƯA XÁC MINH: máy chủ có thể đã ghi chứng từ này. Không lập lại; loại '
+            'này không gửi lại. Hãy kiểm tra; nếu máy chủ chưa có, chủ cửa hàng '
+            'khóa mã rồi đếm tiền và lập lại.';
 
   String _day(DateTime? value) => value == null
       ? ''
@@ -293,7 +355,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
-          title: Text('Phiếu nhập ${_receiptCode(command)}'),
+          title: Text(
+            command.isMoney
+                ? 'Chứng từ ${_slipCode(command)}'
+                : 'Phiếu nhập ${_receiptCode(command)}',
+          ),
           content: SizedBox(
             width: 520,
             child: SingleChildScrollView(
@@ -302,23 +368,25 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Trạng thái: ${_rowStatus(row)}'),
-                  for (final line in _receiptLines(command)) Text(line),
+                  for (final line
+                      in command.isMoney
+                          ? _moneyLines(command)
+                          : _receiptLines(command))
+                    Text(line),
                   if (row.lastError?.isNotEmpty == true)
                     Text('Ghi chú đồng bộ: ${row.lastError}'),
                   if (row.status == 'failed') ...[
                     const SizedBox(height: 8),
-                    const Text(
-                      'CHƯA XÁC MINH: máy chủ có thể đã ghi phiếu này. Không '
-                      'nhập lại. Hãy kiểm tra trước, rồi gửi lại đúng phiếu này '
-                      'hoặc để chủ cửa hàng khóa mã.',
-                      style: TextStyle(
+                    Text(
+                      _unverifiedWarning(command),
+                      style: const TextStyle(
                         color: Color(0xFF8A3B00),
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                   if (_canAct && !_isOwner && ManualOutbox.canLock(row))
-                    const Text('Chỉ chủ cửa hàng được khóa mã phiếu.'),
+                    Text('Chỉ chủ cửa hàng được khóa mã ${command.noun}.'),
                   if (result != null) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -352,7 +420,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                         Navigator.pop(ctx);
                         _lock(row);
                       },
-                child: const Text('Khóa mã phiếu'),
+                child: Text('Khóa mã ${command.noun}'),
               ),
             if (_canAct && row.status == 'failed')
               OutlinedButton.icon(
@@ -421,11 +489,26 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     );
   }
 
+  Widget _moneyTile(PendingOperation row, OfflineBookOperation command) => Card(
+    child: ListTile(
+      key: ValueKey('offline-money-${row.id}'),
+      title: Text('${command.label} ${_slipCode(command)}'),
+      subtitle: Text(
+        '${command.entry!.label}\n'
+        '${_money(command.amount)} · ${_rowStatus(row)}',
+      ),
+      isThreeLine: true,
+      trailing: Icon(Icons.circle, size: 15, color: _statusColor(row.status)),
+      onTap: () => _showReceipt(row),
+    ),
+  );
+
   Widget _bookTile(PendingOperation row) {
     final command = OfflineBookOperation.decode(row);
     if (command.type == OfflineBookOperation.paidReceipt) {
       return _receiptTile(row, command);
     }
+    if (command.isMoney) return _moneyTile(row, command);
     final detail = command.type == OfflineBookOperation.payment
         ? 'Đơn ${command.target} • ${_money(command.amount)}'
         : '${_productName(command.target)} • ${command.amount / 10000} ${command.unit}';
@@ -885,7 +968,10 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
           if (search.isEmpty) return true;
           if (OfflineBookOperation.supports(operation.operationType)) {
             final command = OfflineBookOperation.decode(operation);
-            return '${command.label} ${command.target} ${operation.id} ${_productName(command.target)}'
+            final subject = command.isMoney
+                ? '${command.entry!.label} ${_slipCode(command)}'
+                : _productName(command.target);
+            return '${command.label} ${command.target} ${operation.id} $subject'
                 .toLowerCase()
                 .contains(search);
           }

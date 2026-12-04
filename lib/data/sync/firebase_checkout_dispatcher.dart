@@ -59,8 +59,9 @@ class FirebaseCheckoutDispatcher {
       final command = OfflineBookOperation.decode(operation);
       final actor = await authorizedActor(command.actorId);
       await repository.transact(
-        (data, current) =>
-            _validateBusiness(() => command.apply(data, current)),
+        (data, current) => _validateBusiness(
+          () => command.apply(data, current, fromOutbox: true),
+        ),
         actor,
         expectedAdminEpoch: command.adminEpoch,
       );

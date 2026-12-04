@@ -85,6 +85,24 @@ class OutboxRepository {
         );
   });
 
+  /// [journalBeforeSend] only while [refusal] finds nothing against it among the
+  /// unresolved records. Check and insert are one local transaction, so two
+  /// tabs cannot both pass.
+  Future<void> journalWhenClear({
+    required String id,
+    required String operationType,
+    required String payloadJson,
+    required String? Function(List<PendingOperation> unsettled) refusal,
+  }) => db.transaction(() async {
+    final reason = refusal(await unsettledOperations());
+    if (reason != null) throw StateError(reason);
+    await journalBeforeSend(
+      id: id,
+      operationType: operationType,
+      payloadJson: payloadJson,
+    );
+  });
+
   /// Removes the pre-send record once its outcome is certain (saved and
   /// verified, or never applied). Leaves it alone if anything else touched it.
   /// Returns true when no record remains for the request ID.
@@ -103,18 +121,18 @@ class OutboxRepository {
     return await getById(id) == null;
   }
 
-  /// A receipt whose ID a person locked on the server.
+  /// A record whose ID a person locked on the server.
   static const lockedPrefix = 'locked:';
 
   static bool isLocked(PendingOperation row) =>
       row.status == 'cancelled' &&
       row.lastError?.startsWith(lockedPrefix) == true;
 
-  /// Closes a receipt after the server has locked its ID. The content stays on
+  /// Closes a record after the server has locked its ID. The content stays on
   /// the device; it is never reported as synced.
   Future<bool> closeLocked(PendingOperation expected, String note) async {
     if (expected.status != 'failed' ||
-        expected.operationType != OfflineBookOperation.paidReceipt) {
+        !OfflineBookOperation.lockable(expected.operationType)) {
       return false;
     }
     final changed =
@@ -267,14 +285,13 @@ class OutboxRepository {
 
   /// Never change base units while this device has any unresolved offline
   /// receipt/sale/payment. Other devices must also be checked by the operator.
-  Future<bool> hasUnsettledOperations() async {
-    final rows =
-        await (db.select(db.pendingOperations)
-              ..where((t) => t.status.isIn(['pending', 'syncing', 'failed']))
-              ..limit(1))
-            .get();
-    return rows.isNotEmpty;
-  }
+  Future<bool> hasUnsettledOperations() async =>
+      (await unsettledOperations()).isNotEmpty;
+
+  /// Everything the server has not confirmed and no person has closed.
+  Future<List<PendingOperation>> unsettledOperations() => (db.select(
+    db.pendingOperations,
+  )..where((t) => t.status.isIn(['pending', 'syncing', 'failed']))).get();
 
   // Đánh dấu thao tác đã được máy chủ xác nhận.
   Future<void> markSynced(String id) async {

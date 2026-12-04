@@ -128,6 +128,10 @@ String readableActorCode(Object? rawId) {
   return readableDocumentCode('NV', rawId);
 }
 
+/// The code a money document will carry, also before the server holds it.
+String moneyVoucherCode(String kind, String id) =>
+    _businessVoucherCode({'kind': kind, 'id': id});
+
 String _businessVoucherCode(Json entry) {
   final kind = entry['kind'];
   final type = switch (kind) {

@@ -47,9 +47,9 @@ class ManualOutbox {
   static bool canClose(PendingOperation row) =>
       row.operationType == 'checkout.v1' && OutboxRepository.isConflict(row);
 
-  /// Only a stock receipt with supplier settlement that is still unresolved.
+  /// Only a stock receipt with settlement or a money document still unresolved.
   static bool canLock(PendingOperation row) =>
-      row.operationType == OfflineBookOperation.paidReceipt &&
+      OfflineBookOperation.lockable(row.operationType) &&
       row.status == 'failed';
 
   static void _requireOwner(
@@ -151,8 +151,9 @@ class ManualOutbox {
         case ReconcileResult.uncertain:
         case ReconcileResult.unsupported:
           if ((await reconciler.verifyOperation(row)).locked) {
-            return 'Mã phiếu đã được khóa trên máy chủ. Chủ cửa hàng bấm '
-                '"Khóa mã phiếu" để đóng bản ghi trên máy.';
+            final noun = OfflineBookOperation.decode(row).noun;
+            return 'Mã $noun đã được khóa trên máy chủ. Chủ cửa hàng bấm '
+                '"Khóa mã $noun" để đóng bản ghi trên máy.';
           }
           return 'Chưa xác minh được trên máy chủ. Bản ghi được giữ nguyên.';
       }
@@ -161,16 +162,22 @@ class ManualOutbox {
     }
   }
 
-  /// Owner only. Makes the server refuse this receipt for good, then closes the
-  /// local record, so that the purchase can be entered again deliberately.
+  /// Owner only. Makes the server refuse this record (a stock receipt or a money
+  /// document) for good, then closes the local record, so that it can be entered
+  /// again deliberately.
   ///
-  /// The lock takes the marker every send of this receipt must create, in a
+  /// The lock takes the marker every send of this record must create, in a
   /// commit that advances the store revision. A send still travelling was built
   /// on an older revision, which Security Rules refuse; a later send reads the
-  /// marker first. If the receipt arrives before the lock, the lock is refused.
+  /// marker first. If the record arrives before the lock, the lock is refused.
   Future<String> lockReceipt(String id, String reason) async {
-    const ownerOnly = 'Chỉ chủ cửa hàng được khóa mã phiếu.';
     final uid = _session();
+    final held = await outbox.getById(id);
+    final noun =
+        held != null && held.operationType == OfflineBookOperation.money
+        ? 'chứng từ'
+        : 'phiếu';
+    final ownerOnly = 'Chỉ chủ cửa hàng được khóa mã $noun.';
     _requireOwner(shop.actor, ownerOnly);
     final note = reason.trim();
     if (note.length < minimumReason) {
@@ -187,7 +194,7 @@ class ManualOutbox {
         if (await reconciler.reconcile(id) != ReconcileResult.confirmed) {
           throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
         }
-        return 'Máy chủ đã ghi phiếu này. Đã xác nhận, không khóa mã.';
+        return 'Máy chủ đã ghi $noun này. Đã xác nhận, không khóa mã.';
       }
       if (found.status != RequestVerificationStatus.notFound && !found.locked) {
         throw StateError(
@@ -205,7 +212,8 @@ class ManualOutbox {
           'Máy chủ đã khóa mã nhưng bản trên máy vừa đổi. Mở lại và kiểm tra.',
         );
       }
-      return 'Đã khóa mã phiếu trên máy chủ. Phiếu này không còn ghi được; '
+      return 'Đã khóa mã $noun trên máy chủ. '
+          '${command.isMoney ? 'Chứng từ' : 'Phiếu'} này không còn ghi được; '
           'nội dung vẫn lưu trên máy.';
     } finally {
       shop.noteOutboxChanged();
@@ -336,7 +344,22 @@ class ManualOutbox {
   }
 
   void _checkSendable(PendingOperation row) {
-    if (OfflineBookOperation.supports(row.operationType)) return;
+    if (OfflineBookOperation.supports(row.operationType)) {
+      final command = OfflineBookOperation.decode(row);
+      if (!command.resendable) {
+        throw StateError(
+          'Đặt số dư và kiểm quỹ không gửi lại. Hãy kiểm tra trên máy chủ; nếu '
+          'chưa có, chủ cửa hàng khóa mã rồi đếm tiền và lập lại.',
+        );
+      }
+      if (command.isMoney) {
+        _requireOwner(
+          shop.actor,
+          'Chỉ chủ cửa hàng được gửi lại chứng từ này.',
+        );
+      }
+      return;
+    }
     if (row.operationType != 'checkout.v1') {
       throw StateError('Loại giao dịch chưa được hỗ trợ.');
     }

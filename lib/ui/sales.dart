@@ -3556,7 +3556,7 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
                         } catch (e) {
                           if (ctx.mounted) {
                             set(() => saving = false);
-                            Get.snackbar('Chưa lưu', e.toString());
+                            _saveFailureNotice(e);
                           }
                         }
                       },

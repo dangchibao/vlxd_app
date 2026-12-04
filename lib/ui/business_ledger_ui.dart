@@ -74,7 +74,7 @@ Future<Json?> _editSupplier(BuildContext context, ShopController c, {Json? curre
                         if (ctx.mounted) Navigator.pop(ctx, BusinessLedger.suppliers(c.data).firstWhere((row) => row['id'] == profileId));
                       } catch (e) {
                         if (ctx.mounted) {
-                          set(() { saving = false; saveError = _saveErrorText(e); });
+                          set(() { saving = false; saveError = _saveFailureText(e); });
                         }
                       }
                     },
@@ -549,6 +549,13 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
         ].contains(kind);
     final id = newId();
     final epoch = c.data.adminEpoch;
+    // Money documents are stored on this device before they are sent.
+    final isMoney = MoneyEntry.kinds.contains(kind);
+    final unsettled = isMoney
+        ? c.hasUnsettledMoney().catchError((Object _) => false)
+        : Future.value(false);
+    MoneyUnverified? unverified;
+    var unverifiedAmount = 0;
     var saving = false;
     String? saveError;
     try {
@@ -566,6 +573,18 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: _uiFormChildren([
+                    if (isMoney)
+                      FutureBuilder<bool>(
+                        future: unsettled,
+                        builder: (_, snapshot) => snapshot.data != true
+                            ? const SizedBox.shrink()
+                            : _unsettledNotice(
+                                ctx,
+                                'Máy này còn chứng từ tiền chưa xác minh. Không '
+                                'lập lại khoản đã gửi.',
+                                const ValueKey('money-open-sync-status'),
+                              ),
+                      ),
                     if (kind == 'supplierBill') ...[
                       OutlinedButton.icon(icon: const Icon(Icons.receipt_long_outlined),
                         label: Text(receipt == null ? 'Chọn chứng từ nhập hàng' : readableDocumentCode('PN', ref)),
@@ -774,10 +793,43 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                               "${methodText(method)} → ${methodText(method == 'cash' ? 'bank' : 'cash')}",
                             _ => selectedSource?.label ?? label.text,
                           };
-                          if ([
-                            'fundTransfer',
-                            'financeReverse',
-                          ].contains(kind)) {
+                          final documentDate = kind == 'fundClose'
+                              ? BusinessLedger.today()
+                              : DateFormat('yyyy-MM-dd').format(day);
+                          if (isMoney) {
+                            if (c.data.adminEpoch != epoch) {
+                              throw StateError(
+                                'Dữ liệu đã thay đổi. Mở lại chứng từ.',
+                              );
+                            }
+                            if (kind == 'supplierPay' && selectedSupplier != null) {
+                              final bill = BusinessLedger.of(c.data, 'supplierBill').where((r) => r['id'] == ref).firstOrNull;
+                              if (bill == null || BusinessLedger.supplierForBill(c.data, bill) != selectedSupplier) {
+                                throw StateError('Nhà cung cấp của phiếu đã thay đổi. Mở lại khoản phải trả.');
+                              }
+                            }
+                            unverifiedAmount = whole(amount.text);
+                            await c.submitMoneyEntry(
+                              OfflineBookOperation.moneySlip(
+                                id: id,
+                                actorId: c.actor!.id,
+                                adminEpoch: epoch,
+                                entry: MoneyEntry.capture(
+                                  c.data,
+                                  kind: kind,
+                                  ref: ref,
+                                  label: name,
+                                  amount: unverifiedAmount,
+                                  method: method,
+                                  note: note.text,
+                                  date: documentDate,
+                                ),
+                              ),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                            return;
+                          }
+                          if (kind == 'financeReverse') {
                             await c.verifyUnitCorrectionReady();
                           }
                           await c.change((d, a) {
@@ -785,12 +837,6 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                               throw StateError(
                                 'Dữ liệu đã thay đổi. Mở lại chứng từ.',
                               );
-                            }
-                            if (kind == 'supplierPay' && selectedSupplier != null) {
-                              final bill = BusinessLedger.of(d, 'supplierBill').where((r) => r['id'] == ref).firstOrNull;
-                              if (bill == null || BusinessLedger.supplierForBill(d, bill) != selectedSupplier) {
-                                throw StateError('Nhà cung cấp của phiếu đã thay đổi. Mở lại khoản phải trả.');
-                              }
                             }
                             if (kind == 'supplierBill') {
                               final move = d.stockMoves.where((r) => r['id'] == ref).firstOrNull;
@@ -820,14 +866,18 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                               note: isDue
                                   ? DateFormat('yyyy-MM-dd').format(due)
                                   : note.text,
-                              date: kind == 'fundClose' ? BusinessLedger.today() : DateFormat('yyyy-MM-dd').format(day),
+                              date: documentDate,
                               supplierId: kind == 'supplierBill' && receipt?['supplierId'] == supplierId ? '' : supplierId,
                             );
                           });
                           if (ctx.mounted) Navigator.pop(ctx, true);
+                        } on MoneyUnverified catch (e) {
+                          // Đã nằm trong trạng thái đồng bộ: đóng để không lập lại.
+                          unverified = e;
+                          if (ctx.mounted) Navigator.pop(ctx, false);
                         } catch (e) {
                           if (ctx.mounted) {
-                            set(() { saving = false; saveError = _saveErrorText(e); });
+                            set(() { saving = false; saveError = _saveFailureText(e); });
                           }
                         }
                       },
@@ -851,6 +901,14 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
           ].join(' · '), action: hasMovement ? SnackBarAction(label: 'Xem phiếu',
               onPressed: () { if (mounted) _viewPayment(id); }) : null);
         }
+      }
+      if (unverified != null && mounted) {
+        await _showUnverified(
+          context,
+          'Chứng từ chưa xác minh',
+          '${BusinessLedger.kinds[kind]} ${money(unverifiedAmount)}. '
+          '${unverified!.message}',
+        );
       }
     } finally {
       for (final t in [label, amount, note]) {
@@ -1015,7 +1073,7 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                           } catch (e) {
                             if (ctx.mounted) {
                               set(() => saving = false);
-                              Get.snackbar('Chưa lưu', e.toString());
+                              _saveFailureNotice(e);
                             }
                           }
                         },
@@ -1133,7 +1191,7 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                         } catch (e) {
                           if (ctx.mounted) {
                             set(() => saving = false);
-                            Get.snackbar('Chưa lưu', e.toString());
+                            _saveFailureNotice(e);
                           }
                         }
                       },

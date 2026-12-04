@@ -23,6 +23,7 @@ import '../data/demo_repository.dart';
 import '../data/store_profile.dart';
 import '../data/store_connection.dart';
 import '../data/data_generation.dart';
+import '../data/firestore_repository.dart' show UnconfirmedCommit;
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -33,6 +34,7 @@ import '../domain/shop.dart';
 import '../domain/purchase_history.dart';
 import '../domain/business_review.dart';
 import '../domain/business_ledger.dart';
+import '../domain/money_entry.dart';
 import '../domain/partial_return.dart';
 import '../domain/unit_rules.dart';
 import '../domain/product_discovery.dart';
@@ -173,7 +175,7 @@ Future<void> attempt(Future<void> Function() work) async {
     await work();
   } catch (e) {
     Get.snackbar(
-      'Chưa thực hiện được',
+      _outcomeUnknown(e) ? 'Chưa xác minh được' : 'Chưa thực hiện được',
       _saveErrorText(e),
       snackPosition: SnackPosition.BOTTOM,
       backgroundColor: Colors.white,
@@ -196,7 +198,31 @@ Future<T?> safeDialog<T>({
   return result;
 }
 
+/// Whether [error] leaves it open that the server saved. Such a message must
+/// never be introduced as "not saved".
+bool _outcomeUnknown(Object error) =>
+    error is UnconfirmedCommit ||
+    error is SessionChangedAfterCommit ||
+    error is OperationUnverified ||
+    (error is FirebaseException &&
+        const {'unavailable', 'deadline-exceeded'}.contains(error.code));
+
+/// The line a form shows after a failed save.
+String _saveFailureText(Object error) => _outcomeUnknown(error)
+    ? _saveErrorText(error)
+    : 'Chưa lưu. ${_saveErrorText(error)}';
+
+void _saveFailureNotice(Object error) => Get.snackbar(
+  _outcomeUnknown(error) ? 'Chưa xác minh được' : 'Chưa lưu',
+  _saveErrorText(error),
+);
+
 String _saveErrorText(Object error) {
+  if (error is UnconfirmedCommit) {
+    return 'Chưa xác minh được kết quả, có thể đã lưu. Kiểm tra lịch sử chứng '
+        'từ trước khi nhập lại.';
+  }
+  if (error is OperationUnverified) return error.message;
   if (error is FirebaseException) {
     switch (error.code) {
       case 'permission-denied':
@@ -214,6 +240,53 @@ String _saveErrorText(Object error) {
       .replaceFirst(RegExp(r'^(Error: )?Dart exception: '), '')
       .replaceFirst(RegExp(r'^(Bad state: |Invalid argument\(s\): |Exception: )'), '');
 }
+
+/// Shown after the form of an unverified record is closed, so that nothing
+/// invites entering it again.
+Future<void> _showUnverified(
+  BuildContext context,
+  String title,
+  String message,
+) => safeDialog<void>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    title: Text(title),
+    content: SingleChildScrollView(child: Text(message)),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(ctx),
+        child: const Text('Đóng'),
+      ),
+      FilledButton(
+        key: const ValueKey('open-sync-status'),
+        onPressed: () {
+          final navigator = Navigator.of(ctx);
+          navigator.pop();
+          navigator.push(
+            MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
+          );
+        },
+        child: const Text('Mở trạng thái đồng bộ'),
+      ),
+    ],
+  ),
+);
+
+/// A form that may be blocked by, or tempt a repeat of, an unresolved record.
+Widget _unsettledNotice(BuildContext context, String text, Key key) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    hint(text, color: const Color(0xFF8A3B00)),
+    TextButton.icon(
+      key: key,
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
+      ),
+      icon: const Icon(Icons.cloud_sync_outlined),
+      label: const Text('Mở trạng thái đồng bộ'),
+    ),
+  ],
+);
 
 void _savedNotice(BuildContext context, String message, {SnackBarAction? action}) {
   ScaffoldMessenger.of(context)
@@ -242,7 +315,7 @@ class _SaveDialog extends StatelessWidget {
         children: [
           Flexible(child: AbsorbPointer(absorbing: saving, child: content)),
           if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
-            child: Semantics(liveRegion: true, child: Text('Chưa lưu. ${error!}',
+            child: Semantics(liveRegion: true, child: Text(error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error)))),
         ]),
       actions: actions,

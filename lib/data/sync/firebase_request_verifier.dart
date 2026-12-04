@@ -17,8 +17,8 @@ class RequestVerification {
   /// callers can compare it with what was sent.
   final Map<String, dynamic>? order;
 
-  /// The server holds the lock of this stock receipt: it was never applied and
-  /// never can be.
+  /// The server holds the lock of this record: it was never applied and never
+  /// can be.
   final bool locked;
 
   const RequestVerification({
@@ -51,10 +51,10 @@ class FirebaseRequestVerifier {
       }
       final value = doc.data()?['value'];
       if (value is Map && command.isLockMarker(value)) {
-        return const RequestVerification(
+        return RequestVerification(
           status: RequestVerificationStatus.uncertain,
           locked: true,
-          message: 'Mã phiếu đã được khóa trên máy chủ',
+          message: 'Mã ${command.noun} đã được khóa trên máy chủ',
         );
       }
       if (value is Map &&

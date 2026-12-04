@@ -40,15 +40,29 @@ class CheckoutUnverified extends StateError {
   final String requestId;
 }
 
-/// A stock receipt with settlement may have been saved. It is kept on the
-/// device under the same ID and must be checked, not entered again.
-class ReceiptUnverified extends StateError {
-  ReceiptUnverified(this.operationId)
+/// A record kept in the Outbox may have been saved. It stays on the device
+/// under the same ID and must be checked, not entered again.
+class OperationUnverified extends StateError {
+  OperationUnverified(this.operationId, super.message);
+  final String operationId;
+}
+
+class ReceiptUnverified extends OperationUnverified {
+  ReceiptUnverified(String operationId)
     : super(
+        operationId,
         'Chưa xác minh được phiếu nhập trên máy chủ, có thể đã lưu. Phiếu được '
         'giữ trong "Trạng thái đồng bộ". Không nhập lại; hãy kiểm tra ở đó.',
       );
-  final String operationId;
+}
+
+class MoneyUnverified extends OperationUnverified {
+  MoneyUnverified(String operationId)
+    : super(
+        operationId,
+        'Chưa xác minh được kết quả, có thể đã lưu. Chứng từ được giữ trong '
+        '"Trạng thái đồng bộ". Không lập lại; hãy kiểm tra ở đó.',
+      );
 }
 
 /// The commit succeeded but another session is active by now.
@@ -1051,14 +1065,72 @@ class ShopController extends GetxController {
   Future<bool> hasUnsettledOperations() async =>
       isLive && (await _checkoutOutbox?.hasUnsettledOperations() ?? false);
 
+  /// Whether a stock receipt with settlement or a money document is unresolved.
+  Future<bool> hasUnsettledMoney() async =>
+      isLive &&
+      ((await _checkoutOutbox?.unsettledOperations())?.any(
+            (row) => OfflineBookOperation.lockable(row.operationType),
+          ) ??
+          false);
+
   /// Saves an owner receipt with supplier settlement. Online, the whole content
   /// is stored on this device before it is sent; if that fails nothing is sent.
-  Future<void> submitPaidReceipt(OfflineBookOperation command) async {
+  Future<void> submitPaidReceipt(OfflineBookOperation command) =>
+      _submitStored(
+        command,
+        type: OfflineBookOperation.paidReceipt,
+        ready: verifyUnitCorrectionReady,
+        journal: (outbox, payload) => outbox.journalBeforeSend(
+          id: command.id,
+          operationType: command.type,
+          payloadJson: payload,
+          onlyWhenSettled: true,
+        ),
+        unverified: ReceiptUnverified.new,
+      );
+
+  /// Saves a money document of the shared ledger dialog the same way. It waits
+  /// only for unresolved records about the same money; a transfer between funds
+  /// still waits for every unresolved record.
+  Future<void> submitMoneyEntry(OfflineBookOperation command) {
+    final slip = command.entry;
+    final transfer = slip?.kind == 'fundTransfer';
+    return _submitStored(
+      command,
+      type: OfflineBookOperation.money,
+      ready: transfer ? verifyUnitCorrectionReady : null,
+      journal: (outbox, payload) => transfer
+          ? outbox.journalBeforeSend(
+              id: command.id,
+              operationType: command.type,
+              payloadJson: payload,
+              onlyWhenSettled: true,
+            )
+          : outbox.journalWhenClear(
+              id: command.id,
+              operationType: command.type,
+              payloadJson: payload,
+              refusal: (rows) => OfflineBookOperation.moneyBlock(slip!, rows),
+            ),
+      unverified: MoneyUnverified.new,
+    );
+  }
+
+  /// Store, send once, then forget the record only when the outcome is certain.
+  Future<void> _submitStored(
+    OfflineBookOperation command, {
+    required String type,
+    required Future<void> Function()? ready,
+    required Future<void> Function(OutboxRepository outbox, String payload)
+    journal,
+    required OperationUnverified Function(String id) unverified,
+  }) async {
     final current = actor;
-    if (command.type != OfflineBookOperation.paidReceipt ||
+    final noun = command.noun;
+    if (command.type != type ||
         current == null ||
         current.id != command.actorId) {
-      throw StateError('Không có phiên hợp lệ để lưu phiếu nhập.');
+      throw StateError('Không có phiên hợp lệ để lưu $noun.');
     }
     current.requireAdmin();
     if (!isLive) {
@@ -1066,24 +1138,26 @@ class ShopController extends GetxController {
       return;
     }
     final outbox = _checkoutOutbox;
-    await verifyUnitCorrectionReady();
+    await ready?.call();
     // Refuse bad input before anything is stored or sent.
     command.apply(data.copy(), current);
     final payload = command.encode();
     final generation = _session;
-    if (outbox == null || !_sending.add(command.id)) {
-      throw StateError('Phiếu này đang được gửi.');
+    if (outbox == null) {
+      throw StateError(
+        'Thiết bị chưa sẵn sàng lưu $noun trước khi gửi. Chưa gửi.',
+      );
+    }
+    if (!_sending.add(command.id)) {
+      throw StateError(
+        '${command.isMoney ? 'Chứng từ' : 'Phiếu'} này đang được gửi.',
+      );
     }
     try {
-      await outbox.journalBeforeSend(
-        id: command.id,
-        operationType: command.type,
-        payloadJson: payload,
-        onlyWhenSettled: true,
-      );
+      await journal(outbox, payload);
       try {
         if (generation != _session) {
-          throw StateError('Phiên đăng nhập đã thay đổi. Chưa gửi phiếu.');
+          throw StateError('Phiên đăng nhập đã thay đổi. Chưa gửi $noun.');
         }
         await change(command.apply);
       } catch (error) {
@@ -1101,7 +1175,7 @@ class ShopController extends GetxController {
         outboxStamp++;
         update();
         if (kept && error is UnconfirmedCommit) {
-          throw ReceiptUnverified(command.id);
+          throw unverified(command.id);
         }
         rethrow;
       }
