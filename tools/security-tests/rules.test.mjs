@@ -254,4 +254,121 @@ test('sales can correct receipts while invoice totals remain immutable', async (
   await assertFails(commit(db('sales'),'sales','receipt3',[['orders',{...corrected,total:2000,subtotal:2000}]],3));
 });
 
+// N4: a stock receipt with supplier settlement, and the lock of its ID. Both
+// create the same marker `audit/offline-<id>`, which can never be rewritten.
+const receiptStamp = {actor: 'owner', at: '2026-12-04T00:00:00Z'};
+const receiptEntry = {...receiptStamp, label: 'NCC mẫu', date: '2026-12-04', note: ''};
+const marker = (id, operationType, actor = 'owner') => ['audit', {
+  id: `offline-${id}`, actor, action: operationType, target: 'P1', detail: 'mẫu',
+  at: receiptStamp.at, operationType, operationPayload: '{}',
+}];
+function receiptRecords(id, paid, actor = 'owner') {
+  const lot = {id: `LO-${id}`, area: 14400, reserved: 0, cost: 100000, date: receiptStamp.at, initialArea: 14400};
+  const records = [
+    ['products', {...product, lots: [lot]}],
+    ['stockMoves', {...receiptStamp, actor, id: `receipt-${id}`, area: 14400, product: 'P1', type: 'Nhập kho', supplierId: 'vendor', supplierName: 'NCC mẫu'}],
+    ['businessEntries', {...receiptEntry, actor, id: `bill-${id}`, ref: `receipt-${id}`, kind: 'supplierBill', amount: 144000, method: 'none', supplierId: 'vendor'}],
+    marker(id, 'receive-stock-paid.v1', actor),
+  ];
+  if (paid > 0) records.push(['businessEntries', {...receiptEntry, actor, id: `pay-${id}`, ref: `bill-${id}`, kind: 'supplierPay', amount: paid, method: 'cash'}]);
+  return records;
+}
+async function receiptSetup() {
+  await env.withSecurityRulesDisabled(async c => {
+    await setDoc(doc(c.firestore(), `${path}/products/P1`), {value: product});
+    await setDoc(doc(c.firestore(), `${path}/businessEntries/vendor`), {value: {id: 'vendor', kind: 'supplierProfile'}});
+  });
+}
+async function receiptState(id) {
+  let state;
+  await env.withSecurityRulesDisabled(async c => {
+    const read = async p => (await getDoc(doc(c.firestore(), `${path}/${p}`))).data();
+    state = {
+      revision: (await read('meta/state'))?.revision ?? 0,
+      lots: (await read('products/P1')).value.lots.length,
+      move: !!(await read(`stockMoves/receipt-${id}`)),
+      bill: !!(await read(`businessEntries/bill-${id}`)),
+      pay: !!(await read(`businessEntries/pay-${id}`)),
+      marker: (await read(`audit/offline-${id}`))?.value.operationType ?? null,
+    };
+  });
+  return state;
+}
+function expectState(actual, expected) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw Error(`Expected ${JSON.stringify(expected)} but got ${JSON.stringify(actual)}`);
+  }
+}
+const nothing = revision => ({revision, lots: 0, move: false, bill: false, pay: false, marker: null});
+const applied = (revision, paid) => ({revision, lots: 1, move: true, bill: true, pay: paid, marker: 'receive-stock-paid.v1'});
+const lockedState = revision => ({...nothing(revision), marker: 'void-receipt.v1'});
+
+for (const [kind, paid] of [['debt', 0], ['partial', 30000], ['full', 144000]]) {
+  test(`N4: owner writes a ${kind} receipt and its marker in one commit`, async () => {
+    await receiptSetup();
+    await assertSucceeds(commit(db('owner'), 'owner', 'buy', receiptRecords('r1', paid)));
+    expectState(await receiptState('r1'), applied(1, paid > 0));
+  });
+}
+
+test('N4: sales cannot write a receipt with settlement, and nothing of it lands', async () => {
+  await receiptSetup();
+  await assertFails(commit(db('sales'), 'sales', 'buy', receiptRecords('r1', 30000, 'sales')));
+  expectState(await receiptState('r1'), nothing(0));
+});
+
+test('N4: after the lock, the late receipt is refused as sent and as rebuilt', async () => {
+  await receiptSetup();
+  // The receipt was built on revision 0; the lock commits first.
+  await assertSucceeds(commit(db('owner'), 'owner', 'lock', [marker('r1', 'void-receipt.v1')]));
+  await assertFails(commit(db('owner'), 'owner', 'buy', receiptRecords('r1', 30000), 1));
+  // Even a client that rebuilt it without reading the marker is refused.
+  await assertFails(commit(db('owner'), 'owner', 'buy-again', receiptRecords('r1', 30000), 2));
+  expectState(await receiptState('r1'), lockedState(1));
+  // The lock itself cannot be rewritten or removed.
+  await assertFails(updateDoc(doc(db('owner'), `${path}/audit/offline-r1`), {'value.operationType': 'x'}));
+  await assertFails(deleteDoc(doc(db('owner'), `${path}/audit/offline-r1`)));
+});
+
+test('N4: once the receipt landed, the lock is refused', async () => {
+  await receiptSetup();
+  await assertSucceeds(commit(db('owner'), 'owner', 'buy', receiptRecords('r1', 30000)));
+  await assertFails(commit(db('owner'), 'owner', 'lock', [marker('r1', 'void-receipt.v1')], 1));
+  await assertFails(commit(db('owner'), 'owner', 'lock-again', [marker('r1', 'void-receipt.v1')], 2));
+  expectState(await receiptState('r1'), applied(1, true));
+});
+
+test('N4: receipt and lock racing on two connections: exactly one lands', async () => {
+  const wins = {receipt: 0, lock: 0};
+  for (let round = 0; round < 12; round++) {
+    await env.clearFirestore();
+    await env.withSecurityRulesDisabled(async c => {
+      await setDoc(doc(c.firestore(), 'users/owner'), {role: 'owner', active: true, displayName: 'owner', mustChangePassword: false});
+    });
+    await receiptSetup();
+    const send = () => commit(db('owner'), 'owner', 'buy', receiptRecords('r1', 30000));
+    const lock = () => commit(db('owner'), 'owner', 'lock', [marker('r1', 'void-receipt.v1')]);
+    const order = round % 2 === 0 ? [send, lock] : [lock, send];
+    const results = await Promise.allSettled(order.map(run => run()));
+    if (results.filter(r => r.status === 'fulfilled').length !== 1) {
+      throw Error(`Round ${round}: ${results.map(r => r.status)}`);
+    }
+    const state = await receiptState('r1');
+    if (state.marker === 'void-receipt.v1') {
+      wins.lock++;
+      expectState(state, lockedState(1));
+    } else {
+      wins.receipt++;
+      expectState(state, applied(1, true));
+    }
+  }
+  console.log(`N4 race: ${JSON.stringify(wins)}`);
+});
+
+// Records a limit of the current Rules: owner-only locking is enforced by the
+// app (local role plus a server profile read), not by the server.
+test('N4: Rules do not restrict who may create a marker', async () => {
+  await receiptSetup();
+  await assertSucceeds(commit(db('sales'), 'sales', 'lock', [marker('r1', 'void-receipt.v1', 'sales')]));
+});
 

@@ -353,6 +353,16 @@ class BusinessLedger {
     return rows.firstOrNull;
   }
 
+  /// Fund openings and checks recorded for [method]. Entries are never removed,
+  /// so a higher count means the fund was reviewed since.
+  static int fundChecks(ShopData d, String method) => d.businessEntries
+      .where(
+        (r) =>
+            (r['kind'] == 'fundOpen' || r['kind'] == 'fundClose') &&
+            r['method'] == method,
+      )
+      .length;
+
   static String today() => DateTime.now()
       .toUtc()
       .add(const Duration(hours: 7))
@@ -641,6 +651,7 @@ class BusinessLedger {
     required String expectedUnit,
     required String expectedSecondaryUnit,
     required String supplierId,
+    String? paymentDate,
   }) {
     a.requireAdmin();
     final product = d.product(productId);
@@ -720,7 +731,7 @@ class BusinessLedger {
         amount: paid,
         method: method,
         note: 'Thanh toán khi lập phiếu nhập',
-        date: today(),
+        date: paymentDate ?? today(),
       );
     }
   }

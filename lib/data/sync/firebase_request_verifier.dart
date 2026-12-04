@@ -17,11 +17,16 @@ class RequestVerification {
   /// callers can compare it with what was sent.
   final Map<String, dynamic>? order;
 
+  /// The server holds the lock of this stock receipt: it was never applied and
+  /// never can be.
+  final bool locked;
+
   const RequestVerification({
     required this.status,
     this.orderId,
     this.message,
     this.order,
+    this.locked = false,
   });
 }
 
@@ -45,6 +50,13 @@ class FirebaseRequestVerifier {
         );
       }
       final value = doc.data()?['value'];
+      if (value is Map && command.isLockMarker(value)) {
+        return const RequestVerification(
+          status: RequestVerificationStatus.uncertain,
+          locked: true,
+          message: 'Mã phiếu đã được khóa trên máy chủ',
+        );
+      }
       if (value is Map &&
           value['id'] == command.markerId &&
           value['actor'] == command.actorId &&

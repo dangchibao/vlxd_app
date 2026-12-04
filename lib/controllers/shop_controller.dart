@@ -40,6 +40,17 @@ class CheckoutUnverified extends StateError {
   final String requestId;
 }
 
+/// A stock receipt with settlement may have been saved. It is kept on the
+/// device under the same ID and must be checked, not entered again.
+class ReceiptUnverified extends StateError {
+  ReceiptUnverified(this.operationId)
+    : super(
+        'Chưa xác minh được phiếu nhập trên máy chủ, có thể đã lưu. Phiếu được '
+        'giữ trong "Trạng thái đồng bộ". Không nhập lại; hãy kiểm tra ở đó.',
+      );
+  final String operationId;
+}
+
 /// The commit succeeded but another session is active by now.
 class SessionChangedAfterCommit extends StateError {
   SessionChangedAfterCommit()
@@ -1033,6 +1044,78 @@ class ShopController extends GetxController {
           existing?.payloadJson != payload) {
         rethrow;
       }
+    }
+  }
+
+  /// Whether this device still holds anything the server has not confirmed.
+  Future<bool> hasUnsettledOperations() async =>
+      isLive && (await _checkoutOutbox?.hasUnsettledOperations() ?? false);
+
+  /// Saves an owner receipt with supplier settlement. Online, the whole content
+  /// is stored on this device before it is sent; if that fails nothing is sent.
+  Future<void> submitPaidReceipt(OfflineBookOperation command) async {
+    final current = actor;
+    if (command.type != OfflineBookOperation.paidReceipt ||
+        current == null ||
+        current.id != command.actorId) {
+      throw StateError('Không có phiên hợp lệ để lưu phiếu nhập.');
+    }
+    current.requireAdmin();
+    if (!isLive) {
+      await change(command.apply);
+      return;
+    }
+    final outbox = _checkoutOutbox;
+    await verifyUnitCorrectionReady();
+    // Refuse bad input before anything is stored or sent.
+    command.apply(data.copy(), current);
+    final payload = command.encode();
+    final generation = _session;
+    if (outbox == null || !_sending.add(command.id)) {
+      throw StateError('Phiếu này đang được gửi.');
+    }
+    try {
+      await outbox.journalBeforeSend(
+        id: command.id,
+        operationType: command.type,
+        payloadJson: payload,
+        onlyWhenSettled: true,
+      );
+      try {
+        if (generation != _session) {
+          throw StateError('Phiên đăng nhập đã thay đổi. Chưa gửi phiếu.');
+        }
+        await change(command.apply);
+      } catch (error) {
+        // Như chốt đơn: chỉ hai trường hợp này máy chủ có thể đã ghi.
+        final maybeSaved =
+            error is UnconfirmedCommit || error is SessionChangedAfterCommit;
+        var kept = maybeSaved;
+        if (!kept) {
+          try {
+            kept = !await outbox.discardBeforeSend(command.id, payload);
+          } catch (_) {
+            kept = true;
+          }
+        }
+        outboxStamp++;
+        update();
+        if (kept && error is UnconfirmedCommit) {
+          throw ReceiptUnverified(command.id);
+        }
+        rethrow;
+      }
+      try {
+        await outbox.discardBeforeSend(command.id, payload);
+      } catch (_) {
+        try {
+          await outbox.markSynced(command.id);
+        } catch (_) {}
+      }
+      outboxStamp++;
+      update();
+    } finally {
+      _sending.remove(command.id);
     }
   }
 

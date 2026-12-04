@@ -48,14 +48,34 @@ class OutboxRepository {
   /// crash or a lost reply. Stored as `failed`: never dispatched on its own and
   /// never cancellable; only a server check or a reviewed resend changes it.
   /// Throws if the request ID is already in the Outbox.
-  Future<void> journalOnlineCheckout(OfflineCheckoutCommand command) async {
+  Future<void> journalOnlineCheckout(OfflineCheckoutCommand command) =>
+      journalBeforeSend(
+        id: command.requestId,
+        operationType: 'checkout.v1',
+        payloadJson: command.encode(),
+      );
+
+  /// The same record for any transaction sent online. With [onlyWhenSettled]
+  /// the check that nothing else is unresolved and the insert are one local
+  /// transaction, so two tabs cannot both pass.
+  Future<void> journalBeforeSend({
+    required String id,
+    required String operationType,
+    required String payloadJson,
+    bool onlyWhenSettled = false,
+  }) => db.transaction(() async {
+    if (onlyWhenSettled && await hasUnsettledOperations()) {
+      throw StateError(
+        'Thiết bị đang có đơn/phiếu offline chưa đồng bộ hoặc cần đối chiếu.',
+      );
+    }
     await db
         .into(db.pendingOperations)
         .insert(
           PendingOperationsCompanion.insert(
-            id: command.requestId,
-            operationType: 'checkout.v1',
-            payloadJson: command.encode(),
+            id: id,
+            operationType: operationType,
+            payloadJson: payloadJson,
             status: const Value('failed'),
             attempts: const Value(1),
             lastError: const Value(
@@ -63,21 +83,55 @@ class OutboxRepository {
             ),
           ),
         );
-  }
+  });
 
   /// Removes the pre-send record once its outcome is certain (saved and
   /// verified, or never applied). Leaves it alone if anything else touched it.
   /// Returns true when no record remains for the request ID.
-  Future<bool> discardOnlineCheckout(OfflineCheckoutCommand command) async {
+  Future<bool> discardOnlineCheckout(OfflineCheckoutCommand command) =>
+      discardBeforeSend(command.requestId, command.encode());
+
+  Future<bool> discardBeforeSend(String id, String payloadJson) async {
     await (db.delete(db.pendingOperations)..where(
           (t) =>
-              t.id.equals(command.requestId) &
-              t.payloadJson.equals(command.encode()) &
+              t.id.equals(id) &
+              t.payloadJson.equals(payloadJson) &
               t.attempts.equals(1) &
               t.status.isIn(['failed', 'synced']),
         ))
         .go();
-    return await getById(command.requestId) == null;
+    return await getById(id) == null;
+  }
+
+  /// A receipt whose ID a person locked on the server.
+  static const lockedPrefix = 'locked:';
+
+  static bool isLocked(PendingOperation row) =>
+      row.status == 'cancelled' &&
+      row.lastError?.startsWith(lockedPrefix) == true;
+
+  /// Closes a receipt after the server has locked its ID. The content stays on
+  /// the device; it is never reported as synced.
+  Future<bool> closeLocked(PendingOperation expected, String note) async {
+    if (expected.status != 'failed' ||
+        expected.operationType != OfflineBookOperation.paidReceipt) {
+      return false;
+    }
+    final changed =
+        await (db.update(db.pendingOperations)..where(
+              (t) =>
+                  t.id.equals(expected.id) &
+                  t.status.equals('failed') &
+                  t.attempts.equals(expected.attempts) &
+                  t.payloadJson.equals(expected.payloadJson),
+            ))
+            .write(
+              PendingOperationsCompanion(
+                status: const Value('cancelled'),
+                lastError: Value('$lockedPrefix $note'),
+              ),
+            );
+    return changed == 1;
   }
 
   /// Tìm giao dịch theo requestId.

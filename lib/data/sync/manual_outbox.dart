@@ -47,10 +47,16 @@ class ManualOutbox {
   static bool canClose(PendingOperation row) =>
       row.operationType == 'checkout.v1' && OutboxRepository.isConflict(row);
 
-  static void _requireOwner(Actor? actor) {
-    if (actor?.canAdmin != true) {
-      throw StateError('Chỉ chủ cửa hàng được kết thúc đối chiếu.');
-    }
+  /// Only a stock receipt with supplier settlement that is still unresolved.
+  static bool canLock(PendingOperation row) =>
+      row.operationType == OfflineBookOperation.paidReceipt &&
+      row.status == 'failed';
+
+  static void _requireOwner(
+    Actor? actor, [
+    String message = 'Chỉ chủ cửa hàng được kết thúc đối chiếu.',
+  ]) {
+    if (actor?.canAdmin != true) throw StateError(message);
   }
 
   /// Rows left `syncing` by a closed app or tab become reviewable again. Recent
@@ -126,6 +132,84 @@ class ManualOutbox {
       throw StateError('Giao dịch hoặc phiên đăng nhập đã thay đổi.');
     }
     shop.noteOutboxChanged();
+  }
+
+  /// Reads the server for one unresolved record and records a confirmation.
+  /// Sends nothing and cancels nothing.
+  Future<String> check(String id) async {
+    final uid = _session();
+    final row = await _owned(id, uid);
+    try {
+      switch (await reconciler.reconcile(id)) {
+        case ReconcileResult.confirmed:
+          return 'Máy chủ đã có giao dịch này. Đã xác nhận.';
+        case ReconcileResult.notFound:
+          return 'Máy chủ chưa có giao dịch này. Bản ghi được giữ nguyên; '
+              'không tự gửi.';
+        case ReconcileResult.conflict:
+          return 'Máy chủ có dữ liệu cùng mã nhưng nội dung khác. Cần đối chiếu.';
+        case ReconcileResult.uncertain:
+        case ReconcileResult.unsupported:
+          if ((await reconciler.verifyOperation(row)).locked) {
+            return 'Mã phiếu đã được khóa trên máy chủ. Chủ cửa hàng bấm '
+                '"Khóa mã phiếu" để đóng bản ghi trên máy.';
+          }
+          return 'Chưa xác minh được trên máy chủ. Bản ghi được giữ nguyên.';
+      }
+    } finally {
+      shop.noteOutboxChanged();
+    }
+  }
+
+  /// Owner only. Makes the server refuse this receipt for good, then closes the
+  /// local record, so that the purchase can be entered again deliberately.
+  ///
+  /// The lock takes the marker every send of this receipt must create, in a
+  /// commit that advances the store revision. A send still travelling was built
+  /// on an older revision, which Security Rules refuse; a later send reads the
+  /// marker first. If the receipt arrives before the lock, the lock is refused.
+  Future<String> lockReceipt(String id, String reason) async {
+    const ownerOnly = 'Chỉ chủ cửa hàng được khóa mã phiếu.';
+    final uid = _session();
+    _requireOwner(shop.actor, ownerOnly);
+    final note = reason.trim();
+    if (note.length < minimumReason) {
+      throw ArgumentError('Ghi rõ lý do (ít nhất $minimumReason ký tự).');
+    }
+    final row = await _owned(id, uid);
+    if (!canLock(row)) {
+      throw StateError('Giao dịch này không được khóa mã.');
+    }
+    final command = OfflineBookOperation.decode(row);
+    try {
+      final found = await reconciler.verifyOperation(row);
+      if (found.status == RequestVerificationStatus.confirmed) {
+        if (await reconciler.reconcile(id) != ReconcileResult.confirmed) {
+          throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+        }
+        return 'Máy chủ đã ghi phiếu này. Đã xác nhận, không khóa mã.';
+      }
+      if (found.status != RequestVerificationStatus.notFound && !found.locked) {
+        throw StateError(
+          'Chưa đọc được dữ liệu trên máy chủ. Hãy thử lại khi có mạng.',
+        );
+      }
+      _requireOwner(await readServerActor(uid), ownerOnly);
+      _session(expected: uid);
+      await shop.change((data, actor) => command.lock(data, actor, note));
+      if (!await outbox.closeLocked(
+        row,
+        '${DateTime.now().toUtc().toIso8601String()} $note',
+      )) {
+        throw StateError(
+          'Máy chủ đã khóa mã nhưng bản trên máy vừa đổi. Mở lại và kiểm tra.',
+        );
+      }
+      return 'Đã khóa mã phiếu trên máy chủ. Phiếu này không còn ghi được; '
+          'nội dung vẫn lưu trên máy.';
+    } finally {
+      shop.noteOutboxChanged();
+    }
   }
 
   /// Reads the server for the comparison shown before closing a record.

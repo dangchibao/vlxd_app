@@ -1044,6 +1044,11 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
   final paid = TextEditingController();
   var saving = false;
   String? saveError;
+  ReceiptUnverified? unverified;
+  // Phiếu có công nợ không được nhập khi máy còn giao dịch chưa rõ kết quả.
+  final unsettled = canSettle
+      ? shop.hasUnsettledOperations().catchError((Object _) => false)
+      : Future.value(false);
   try {
     final saved = await safeDialog<bool>(
       context: context,
@@ -1060,6 +1065,13 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                 children: _uiFormChildren([
                   Text('${p.name} ${p.size}'),
                   const SizedBox(height: 16),
+                  if (canSettle)
+                    FutureBuilder<bool>(
+                      future: unsettled,
+                      builder: (context, snapshot) => snapshot.data != true
+                          ? const SizedBox.shrink()
+                          : _unsettledReceiptNotice(ctx),
+                    ),
                   if (p.hasPackConversion) ...[
                     SegmentedButton<String>(
                       segments: [
@@ -1223,19 +1235,27 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                     if (settlement == 'partial' && (actualPaid <= 0 || actualPaid >= total)) {
                       throw ArgumentError('Số trả một phần phải lớn hơn 0 và nhỏ hơn tổng tiền nhập.');
                     }
-                    await shop.verifyUnitCorrectionReady();
-                    await shop.change((d, a) {
-                      if (d.adminEpoch != openedAdminEpoch) {
-                        throw StateError('Dữ liệu đã được quản trị thay đổi. Mở lại phiếu nhập.');
-                      }
-                      BusinessLedger.receiveWithSettlement(d, a,
-                        id: operationId, productId: p.id, quantity: units,
-                        unitCost: unitCost, receiptDate: date,
-                        supplierId: supplierId, paid: actualPaid, method: method,
-                        expectedRatio: p.ratio, expectedUnit: p.unit,
-                        expectedSecondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
-                      );
-                    });
+                    await shop.submitPaidReceipt(
+                      OfflineBookOperation(
+                        adminEpoch: openedAdminEpoch,
+                        type: OfflineBookOperation.paidReceipt,
+                        id: operationId,
+                        actorId: shop.actor!.id,
+                        target: p.id,
+                        amount: units,
+                        cost: unitCost,
+                        ratio: p.ratio,
+                        unit: p.unit,
+                        secondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
+                        supplierId: supplierId,
+                        date: date,
+                        paid: actualPaid,
+                        paymentMethod: method,
+                        paidDate: BusinessLedger.today(),
+                        fundChecks: BusinessLedger.fundChecks(shop.data, method),
+                        createdAt: DateTime.now().toUtc(),
+                      ),
+                    );
                   } else if (shop.isLive) {
                     await _queueBookOperation(
                       shop,
@@ -1274,6 +1294,10 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                     });
                   }
                   if (ctx.mounted) Navigator.pop(ctx, true);
+                } on ReceiptUnverified catch (error) {
+                  // Phiếu đã nằm trong trạng thái đồng bộ: đóng để không nhập lại.
+                  unverified = error;
+                  if (ctx.mounted) Navigator.pop(ctx, false);
                 } catch (error) {
                   if (ctx.mounted) set(() { saving = false; saveError = _saveErrorText(error); });
                 }
@@ -1289,6 +1313,33 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
     if (saved == true && context.mounted && !(shop.isLive && settlement == 'untracked')) {
       _savedNotice(context, 'Đã nhập kho ${p.name}. Phiếu ${readableDocumentCode('PN', 'receipt-$operationId')}.');
     }
+    if (unverified != null && context.mounted) {
+      final code = readableDocumentCode('PN', 'receipt-$operationId');
+      await safeDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Phiếu $code chưa xác minh'),
+          content: SingleChildScrollView(child: Text(unverified!.message)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Đóng'),
+            ),
+            FilledButton(
+              key: const ValueKey('open-sync-status'),
+              onPressed: () {
+                final navigator = Navigator.of(ctx);
+                navigator.pop();
+                navigator.push(
+                  MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
+                );
+              },
+              child: const Text('Mở trạng thái đồng bộ'),
+            ),
+          ],
+        ),
+      );
+    }
     return saved == true;
   } finally {
     qty.dispose();
@@ -1296,6 +1347,25 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
     paid.dispose();
   }
 }
+
+Widget _unsettledReceiptNotice(BuildContext context) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    hint(
+      'Máy này còn giao dịch chưa xác nhận. Phiếu có công nợ chỉ lưu được sau '
+      'khi xử lý xong. Không nhập lại phiếu đã gửi.',
+      color: const Color(0xFF8A3B00),
+    ),
+    TextButton.icon(
+      key: const ValueKey('receipt-open-sync-status'),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
+      ),
+      icon: const Icon(Icons.cloud_sync_outlined),
+      label: const Text('Mở trạng thái đồng bộ'),
+    ),
+  ],
+);
 
 Future<void> inspectStock(BuildContext context, Product p) async {
   if (p.lots.isEmpty) return;

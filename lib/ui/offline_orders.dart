@@ -13,6 +13,9 @@ import '../data/sync/offline_book_operation.dart';
 import '../data/sync/auto_sync_coordinator.dart';
 import '../data/sync/firebase_request_verifier.dart';
 import '../data/sync/manual_outbox.dart';
+import '../domain/business_ledger.dart';
+import '../domain/shop.dart' show lineMoney;
+import 'app.dart' show readableDocumentCode;
 
 /// Các giao dịch đã lưu trên thiết bị. Chỉ gửi, bỏ hoặc đóng một bản ghi khi
 /// người dùng yêu cầu đúng bản ghi đó, qua [ManualOutbox]. Không xóa bản ghi.
@@ -67,6 +70,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     );
   }
 
+  /// Bỏ tiền tố kỹ thuật của lỗi trước khi hiện cho người dùng.
+  String _errorText(Object error) => '$error'
+      .replaceFirst(RegExp(r'^(Error: )?Dart exception: '), '')
+      .replaceFirst(RegExp(r'^(Bad state: |Invalid argument\(s\): |Exception: )'), '');
+
   /// Chạy một thao tác của người dùng; không cho bấm chồng.
   Future<void> _act(Future<String?> Function() action) async {
     if (_acting) return;
@@ -75,7 +83,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       final message = await action();
       if (message != null) _say(message);
     } catch (error) {
-      _say('$error');
+      _say(_errorText(error));
     } finally {
       _acting = false;
     }
@@ -121,16 +129,27 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     return 'Chưa có tên khách hàng';
   }
 
+  String _sendNote(PendingOperation row) {
+    if (row.operationType != OfflineBookOperation.paidReceipt) {
+      return 'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
+          'giữ nguyên mã. Máy chủ được kiểm tra trước: nếu đã có thì không gửi '
+          'thêm.\n\nKhông gửi nếu bạn đã bán lại hoặc ghi tay giao dịch này.';
+    }
+    final command = OfflineBookOperation.decode(row);
+    return 'Phiếu ${_receiptCode(command)} được gửi đúng nội dung đã lưu: giữ mã, '
+        'ngày nhập ${_day(command.date)}'
+        '${command.paid! > 0 ? ', ngày chi ${_isoDay(command.paidDate!)}' : ''}. '
+        'Máy chủ được kiểm tra trước: nếu đã có thì không ghi thêm.\n\n'
+        'Không gửi nếu bạn đã nhập tay phiếu này, hoặc số hàng đã được tính '
+        'trong một lần kiểm kho sau khi lập phiếu.';
+  }
+
   Future<void> _retry(PendingOperation row) => _act(() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('${_sendLabel(row)}?'),
-        content: Text(
-          'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
-          'giữ nguyên mã. Máy chủ được kiểm tra trước: nếu đã có thì không gửi '
-          'thêm.\n\nKhông gửi nếu bạn đã bán lại hoặc ghi tay giao dịch này.',
-        ),
+        content: SingleChildScrollView(child: Text(_sendNote(row))),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -166,7 +185,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     if (!mounted) return null;
     final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => _CloseReviewDialog(found: found),
+      builder: (ctx) => _closeDialog(found),
     );
     if (reason == null || !mounted) return null;
     return actions.close(id, reason);
@@ -199,8 +218,214 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     });
   }
 
+  /// Chủ cửa hàng khóa mã một phiếu nhập máy chủ chưa ghi.
+  Future<void> _lock(PendingOperation row) => _act(() async {
+    final command = OfflineBookOperation.decode(row);
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _ReasonDialog(
+        title: 'Khóa mã phiếu ${_receiptCode(command)}',
+        fieldLabel: 'Lý do khóa mã',
+        fieldKey: const ValueKey('lock-offline-reason'),
+        confirmKey: const ValueKey('confirm-offline-lock'),
+        confirmLabel: 'Khóa mã và đóng',
+        children: const [
+          Text(
+            'Máy chủ được kiểm tra trước. Nếu đã có phiếu thì chỉ xác nhận, '
+            'không khóa. Nếu chưa có, máy chủ ghi một dòng nhật ký chiếm mã '
+            'phiếu: phiếu này không bao giờ ghi được nữa, kể cả yêu cầu đang '
+            'đến muộn.\n\nKhóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng '
+            'đã về, hãy lập phiếu nhập mới sau khi khóa.',
+          ),
+        ],
+      ),
+    );
+    if (reason == null || !mounted) return null;
+    _say('Đang kiểm tra máy chủ…');
+    return Get.find<ManualOutbox>().lockReceipt(row.id, reason);
+  });
+
+  String _receiptCode(OfflineBookOperation command) =>
+      readableDocumentCode('PN', 'receipt-${command.id}');
+
+  String _day(DateTime? value) => value == null
+      ? ''
+      : DateFormat('dd/MM/yyyy').format(value);
+
+  String _isoDay(String value) => _day(DateTime.tryParse(value));
+
+  String _supplierName(String? id) {
+    final rows = BusinessLedger.suppliers(Get.find<ShopController>().data);
+    for (final row in rows) {
+      if (row['id'] == id) return '${row['label']}';
+    }
+    return 'Nhà cung cấp không còn trong danh mục';
+  }
+
+  String _quantity(OfflineBookOperation command) =>
+      '${NumberFormat('#,##0.####', 'vi_VN').format(command.amount / 10000)} '
+      '${command.unit}';
+
+  /// Chỉ đọc nội dung đã lưu trên máy; không tính lại theo giá hiện tại.
+  List<String> _receiptLines(OfflineBookOperation command) {
+    final total = lineMoney(command.amount, command.cost!);
+    final paid = command.paid!;
+    return [
+      'Sản phẩm: ${_productName(command.target)}',
+      'Nhà cung cấp: ${_supplierName(command.supplierId)}',
+      'Số lượng: ${_quantity(command)}',
+      'Giá nhập: ${_money(command.cost!)} / ${command.unit}',
+      'Tổng tiền hàng: ${_money(total)}',
+      'Đã trả khi nhập: ${_money(paid)}'
+          '${paid > 0 ? ' (${command.paymentMethod == 'bank' ? 'chuyển khoản' : 'tiền mặt'}, ngày ${_isoDay(command.paidDate!)})' : ''}',
+      'Còn nợ nhà cung cấp: ${_money(total - paid)}',
+      'Ngày nhập: ${_day(command.date)}',
+      if (command.createdAt != null)
+        'Lập phiếu lúc: ${_date(command.createdAt!)}',
+    ];
+  }
+
+  void _showReceipt(PendingOperation row) {
+    final command = OfflineBookOperation.decode(row);
+    var checking = false;
+    String? result;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text('Phiếu nhập ${_receiptCode(command)}'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Trạng thái: ${_rowStatus(row)}'),
+                  for (final line in _receiptLines(command)) Text(line),
+                  if (row.lastError?.isNotEmpty == true)
+                    Text('Ghi chú đồng bộ: ${row.lastError}'),
+                  if (row.status == 'failed') ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'CHƯA XÁC MINH: máy chủ có thể đã ghi phiếu này. Không '
+                      'nhập lại. Hãy kiểm tra trước, rồi gửi lại đúng phiếu này '
+                      'hoặc để chủ cửa hàng khóa mã.',
+                      style: TextStyle(
+                        color: Color(0xFF8A3B00),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                  if (_canAct && !_isOwner && ManualOutbox.canLock(row))
+                    const Text('Chỉ chủ cửa hàng được khóa mã phiếu.'),
+                  if (result != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      result!,
+                      key: const ValueKey('offline-receipt-result'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (_canSend(row))
+              TextButton(
+                key: const ValueKey('send-offline-receipt'),
+                onPressed: checking
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _retry(row);
+                      },
+                child: Text(_sendLabel(row)),
+              ),
+            if (_canAct && _isOwner && ManualOutbox.canLock(row))
+              TextButton(
+                key: const ValueKey('lock-offline-receipt'),
+                onPressed: checking
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _lock(row);
+                      },
+                child: const Text('Khóa mã phiếu'),
+              ),
+            if (_canAct && row.status == 'failed')
+              OutlinedButton.icon(
+                key: const ValueKey('check-offline-receipt'),
+                onPressed: checking
+                    ? null
+                    : () async {
+                        update(() => checking = true);
+                        String message;
+                        try {
+                          message = await Get.find<ManualOutbox>().check(row.id);
+                        } catch (error) {
+                          message = _errorText(error);
+                        }
+                        if (!ctx.mounted) return;
+                        final current = await Get.find<OutboxRepository>()
+                            .getById(row.id);
+                        if (!ctx.mounted) return;
+                        if (current?.status != 'failed') {
+                          Navigator.pop(ctx);
+                          _say(message);
+                          return;
+                        }
+                        update(() {
+                          checking = false;
+                          result = message;
+                        });
+                      },
+                icon: checking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cloud_done_outlined),
+                label: const Text('Kiểm tra trên Firebase'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Đóng'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _receiptTile(PendingOperation row, OfflineBookOperation command) {
+    final total = lineMoney(command.amount, command.cost!);
+    return Card(
+      child: ListTile(
+        key: ValueKey('offline-receipt-${row.id}'),
+        title: Text('Phiếu nhập ${_receiptCode(command)}'),
+        subtitle: Text(
+          '${_productName(command.target)} • ${_quantity(command)}\n'
+          '${_money(total)} · đã trả ${_money(command.paid!)} · ${_rowStatus(row)}',
+        ),
+        isThreeLine: true,
+        trailing: Icon(
+          Icons.circle,
+          size: 15,
+          color: _statusColor(row.status),
+        ),
+        onTap: () => _showReceipt(row),
+      ),
+    );
+  }
+
   Widget _bookTile(PendingOperation row) {
     final command = OfflineBookOperation.decode(row);
+    if (command.type == OfflineBookOperation.paidReceipt) {
+      return _receiptTile(row, command);
+    }
     final detail = command.type == OfflineBookOperation.payment
         ? 'Đơn ${command.target} • ${_money(command.amount)}'
         : '${_productName(command.target)} • ${command.amount / 10000} ${command.unit}';
@@ -265,6 +490,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       ? 'Cần đối chiếu'
       : OutboxRepository.isReconciled(row)
       ? 'Đã đối chiếu và đóng'
+      : OutboxRepository.isLocked(row)
+      ? 'Đã khóa mã và đóng'
       : _statusText(row.status);
 
   String _statusText(String status) => switch (status) {
@@ -806,16 +1033,53 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
 }
 
 /// Cho xem điểm khác với máy chủ và bắt buộc ghi đã xử lý thế nào.
-class _CloseReviewDialog extends StatefulWidget {
-  const _CloseReviewDialog({required this.found});
-
-  final ReconciliationReview found;
-
-  @override
-  State<_CloseReviewDialog> createState() => _CloseReviewDialogState();
+Widget _closeDialog(ReconciliationReview found) {
+  final verification = found.verification;
+  final order = verification.order!;
+  return _ReasonDialog(
+    title: 'Kết thúc đối chiếu',
+    fieldLabel: 'Đã xử lý thế nào',
+    fieldKey: const ValueKey('close-offline-reason'),
+    confirmKey: const ValueKey('confirm-offline-close'),
+    confirmLabel: 'Ghi nhật ký và đóng',
+    children: [
+      Text(
+        'Hóa đơn trên máy chủ: ${verification.orderId} · '
+        'tổng lúc lập ${NumberFormat.decimalPattern('vi_VN').format(order['total'] ?? 0)} đ',
+      ),
+      const SizedBox(height: 4),
+      const Text('Khác với bản trên máy:'),
+      for (final difference in found.differences) Text('• $difference'),
+      const SizedBox(height: 8),
+      const Text(
+        'Đóng không tạo hóa đơn, không đổi tồn kho hay tiền. Máy chủ ghi '
+        'một dòng nhật ký có lý do và nội dung trên máy. Phần hàng hoặc '
+        'tiền còn thiếu phải được xử lý riêng.',
+      ),
+    ],
+  );
 }
 
-class _CloseReviewDialogState extends State<_CloseReviewDialog> {
+/// Một thao tác của chủ cửa hàng, chỉ xác nhận được sau khi ghi lý do.
+class _ReasonDialog extends StatefulWidget {
+  const _ReasonDialog({
+    required this.title,
+    required this.children,
+    required this.fieldLabel,
+    required this.fieldKey,
+    required this.confirmKey,
+    required this.confirmLabel,
+  });
+
+  final String title, fieldLabel, confirmLabel;
+  final List<Widget> children;
+  final Key fieldKey, confirmKey;
+
+  @override
+  State<_ReasonDialog> createState() => _ReasonDialogState();
+}
+
+class _ReasonDialogState extends State<_ReasonDialog> {
   final _reason = TextEditingController();
 
   @override
@@ -825,59 +1089,42 @@ class _CloseReviewDialogState extends State<_CloseReviewDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final verification = widget.found.verification;
-    final order = verification.order!;
-    return AlertDialog(
-      title: const Text('Kết thúc đối chiếu'),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Hóa đơn trên máy chủ: ${verification.orderId} · '
-                'tổng lúc lập ${NumberFormat.decimalPattern('vi_VN').format(order['total'] ?? 0)} đ',
-              ),
-              const SizedBox(height: 4),
-              const Text('Khác với bản trên máy:'),
-              for (final difference in widget.found.differences)
-                Text('• $difference'),
-              const SizedBox(height: 8),
-              const Text(
-                'Đóng không tạo hóa đơn, không đổi tồn kho hay tiền. Máy chủ ghi '
-                'một dòng nhật ký có lý do và nội dung trên máy. Phần hàng hoặc '
-                'tiền còn thiếu phải được xử lý riêng.',
-              ),
-              TextField(
-                key: const ValueKey('close-offline-reason'),
-                controller: _reason,
-                autofocus: true,
-                maxLength: 300,
-                minLines: 1,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Đã xử lý thế nào'),
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SizedBox(
+      width: 480,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ...widget.children,
+            TextField(
+              key: widget.fieldKey,
+              controller: _reason,
+              autofocus: true,
+              maxLength: 300,
+              minLines: 1,
+              maxLines: 3,
+              decoration: InputDecoration(labelText: widget.fieldLabel),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Quay lại'),
-        ),
-        FilledButton(
-          key: const ValueKey('confirm-offline-close'),
-          onPressed: _reason.text.trim().length < ManualOutbox.minimumReason
-              ? null
-              : () => Navigator.pop(context, _reason.text.trim()),
-          child: const Text('Ghi nhật ký và đóng'),
-        ),
-      ],
-    );
-  }
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(
+        key: widget.confirmKey,
+        onPressed: _reason.text.trim().length < ManualOutbox.minimumReason
+            ? null
+            : () => Navigator.pop(context, _reason.text.trim()),
+        child: Text(widget.confirmLabel),
+      ),
+    ],
+  );
 }
