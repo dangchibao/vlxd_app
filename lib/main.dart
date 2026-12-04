@@ -29,6 +29,7 @@ import 'data/sync/firebase_checkout_dispatcher.dart';
 import 'data/sync/firebase_request_verifier.dart';
 import 'data/sync/outbox_reconciler.dart';
 import 'data/sync/auto_sync_coordinator.dart';
+import 'data/sync/manual_outbox.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -120,6 +121,7 @@ Future<void> _chooseAnotherStore() async {
     Get.delete<AutoSyncCoordinator>(force: true);
     Get.delete<SyncRuntime>(force: true);
     Get.delete<OutboxReconciler>(force: true);
+    Get.delete<ManualOutbox>(force: true);
     Get.delete<OutboxRepository>(force: true);
     Get.delete<CartDraftRepository>(force: true);
     Get.delete<AppDatabase>(force: true);
@@ -245,6 +247,21 @@ Future<void> _openStore(StoreProfile store) async {
         outbox: outbox,
         verifyRequest: verifier.verify,
         verifyBook: verifier.verifyBook,
+      ),
+      permanent: true,
+    );
+
+    // Actions a person takes on one Outbox record; available in every build.
+    Get.put(
+      ManualOutbox(
+        shop: shop,
+        outbox: outbox,
+        reconciler: reconciler,
+        engine: syncEngine,
+        currentUid: () => auth.currentUser?.uid,
+        readServerActor: checkoutDispatcher.authorizedActor,
+        canSync: () => Get.isRegistered<SessionController>() &&
+            Get.find<SessionController>().canStartSync,
       ),
       permanent: true,
     );

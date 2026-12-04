@@ -14,6 +14,7 @@ import 'package:vlxd_app/data/sync/firebase_request_verifier.dart';
 import 'package:vlxd_app/domain/shop.dart';
 import 'package:vlxd_app/ui/offline_orders.dart';
 
+import 'confirmed_order.dart';
 import 'shop_test.dart' show MemoryRepository;
 
 void main() {
@@ -298,10 +299,7 @@ void main() {
         verifyRequest: (requestId) async {
           verificationCalls++;
           expect(requestId, id);
-          return const RequestVerification(
-            status: RequestVerificationStatus.confirmed,
-            orderId: 'server-order-001',
-          );
+          return confirmedFor(outbox, requestId, orderId: 'server-order-001');
         },
       ),
     );

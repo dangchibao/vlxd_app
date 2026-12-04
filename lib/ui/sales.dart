@@ -48,7 +48,8 @@ class SalesPage extends StatelessWidget {
                                   final restored = await c.restoreLocalDraft();
                                   if (!restored) {
                                     throw StateError(
-                                      'Không có giỏ nháp phù hợp để khôi phục.',
+                                      'Không có giỏ nháp phù hợp để khôi phục. '
+                                      'Đơn đã gửi hoặc đã lưu nằm trong Trạng thái đồng bộ.',
                                     );
                                   }
                                 }),
@@ -645,6 +646,7 @@ class _CartPanelState extends State<CartPanel> {
   // Cache one Outbox check per requestId, rather than launching a new
   // database read whenever the cart widget rebuilds.
   String? _checkedRequestId;
+  int _checkedStamp = 0;
   Future<String?>? _outboxStatusFuture;
 
   Future<String?> _readOutboxStatus(String id) async {
@@ -656,8 +658,11 @@ class _CartPanelState extends State<CartPanel> {
   }
 
   Future<String?> _statusFor(ShopController c) {
-    if (_checkedRequestId != c.requestId || _outboxStatusFuture == null) {
+    if (_checkedRequestId != c.requestId ||
+        _checkedStamp != c.outboxStamp ||
+        _outboxStatusFuture == null) {
       _checkedRequestId = c.requestId;
+      _checkedStamp = c.outboxStamp;
       _outboxStatusFuture = _readOutboxStatus(c.requestId);
     }
     return _outboxStatusFuture!;
@@ -1460,8 +1465,8 @@ class _CartPanelState extends State<CartPanel> {
                     'Chưa phải hóa đơn đã chốt.',
               'syncing' => 'Đơn đang đồng bộ. Không chốt lại.',
               'failed' =>
-                'Chưa xác minh được đơn trên Firebase. '
-                    'Không tạo đơn mới.',
+                'Chưa xác minh được đơn này trên Firebase, có thể đã lưu. '
+                    'Không bán lại đơn này; kiểm tra trong Trạng thái đồng bộ.',
               'synced' =>
                 'Đơn đã được đồng bộ. '
                     'Không chốt lại mã giao dịch này.',
@@ -1645,10 +1650,10 @@ class _CartPanelState extends State<CartPanel> {
                           final accepted = await confirm(
                             context,
                             'Tạo đơn mới?',
-                            'Đơn offline trước đã lưu trên máy và vẫn nằm '
+                            'Đơn trước đã lưu trên máy và vẫn nằm '
                                 'trong danh sách Trạng thái đồng bộ. '
                                 'Tạo giỏ mới không có nghĩa là đơn cũ '
-                                'đã được Firebase xác nhận.\n'
+                                'đã được Firebase xác nhận hay đã bị hủy.\n'
                                 'Giỏ hiện tại sẽ được làm trống để bán '
                                 'cho khách tiếp theo.',
                           );
@@ -1675,7 +1680,7 @@ class _CartPanelState extends State<CartPanel> {
                   label: const Text('Tạo đơn mới'),
                 ),
                 const SizedBox(height: 6),
-                hint('Đơn cũ vẫn ở SQLite và tiếp tục chờ đồng bộ.'),
+                hint('Đơn cũ vẫn lưu trên máy trong Trạng thái đồng bộ.'),
               ],
               FilledButton.icon(
                 onPressed: blocked

@@ -970,6 +970,96 @@ class ShopData {
     );
   }
 
+  /// Whether [order] lists exactly these cart lines.
+  static bool sameLines(Json order, List<CartLine> lines) {
+    final saved = (order['lines'] as List?) ?? const [];
+    if (saved.length != lines.length) return false;
+    for (var i = 0; i < lines.length; i++) {
+      final row = saved[i] as Map, line = lines[i];
+      if (row['productId'] != line.productId ||
+          row['area'] != line.area ||
+          (row['note'] ?? '') != line.note ||
+          (row['saleUnit'] ?? '') != line.saleUnit ||
+          row['saleQuantity'] !=
+              (line.saleQuantity == null
+                  ? null
+                  : saleDecimal(line.saleQuantity!))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether [order] was created as a held order, however it moved on since:
+  /// fulfilment, cancellation and return leave their own markers. Null when the
+  /// status and markers do not tell.
+  static bool? originallyHeld(Json order) {
+    final fulfilled = order['soldAt'] != null;
+    final cancelled = order['cancelledAt'] != null;
+    return switch (order['status']) {
+      'Giữ hàng' when !fulfilled && !cancelled => true,
+      'Đã bán' when !cancelled => fulfilled,
+      'Đã hủy' when !fulfilled && cancelled => true,
+      'Đã trả hàng' when !cancelled && order['returnId'] != null => fulfilled,
+      _ => null,
+    };
+  }
+
+  /// Whether [order], already saved for this request ID, records exactly this
+  /// checkout. [checkout] returns an existing order unchanged, so a cart edited
+  /// after an earlier attempt had saved must not be reported as saved.
+  static bool sameCheckout(
+    Json order, {
+    required List<CartLine> lines,
+    required String customerId,
+    required int paid,
+    String? paymentMethod,
+    required int ship,
+    int discount = 0,
+    required bool hold,
+    String negativeReason = '',
+  }) => checkoutMismatches(
+    order,
+    lines: lines,
+    customerId: customerId,
+    paid: paid,
+    paymentMethod: paymentMethod,
+    ship: ship,
+    discount: discount,
+    hold: hold,
+    negativeReason: negativeReason,
+  ).isEmpty;
+
+  /// Names what [order] records differently from this checkout. Later
+  /// fulfilment, cancellation, return and payments are not differences.
+  static List<String> checkoutMismatches(
+    Json order, {
+    required List<CartLine> lines,
+    required String customerId,
+    required int paid,
+    String? paymentMethod,
+    required int ship,
+    int discount = 0,
+    required bool hold,
+    String negativeReason = '',
+  }) {
+    final first = ((order['payments'] as List?) ?? const [])
+        .whereType<Map>()
+        .where((p) => p['id'] == '${order['requestId']}-first')
+        .firstOrNull;
+    return [
+      if (!sameLines(order, lines)) 'Sản phẩm, số lượng hoặc ghi chú dòng',
+      if (order['customerId'] != customerId) 'Khách hàng',
+      if (order['ship'] != ship) 'Phí giao hàng',
+      if ((order['discount'] ?? 0) != discount) 'Giảm giá',
+      if (originallyHeld(order) != hold) 'Hình thức bán hoặc giữ hàng',
+      if ((order['negativeReason'] ?? '') != negativeReason) 'Lý do bán âm',
+      if ((first?['amount'] ?? 0) != paid) 'Tiền thu lúc lập đơn',
+      if (first?['method'] != (paid > 0 ? paymentMethod : null))
+        'Phương thức thu',
+    ];
+  }
+
   Json checkout({
     required String requestId,
     required List<CartLine> lines,

@@ -9,6 +9,8 @@ import 'package:vlxd_app/data/sync/outbox_repository.dart';
 import 'package:vlxd_app/data/sync/sync_engine.dart';
 import 'package:vlxd_app/data/sync/sync_runtime.dart';
 
+import 'confirmed_order.dart';
+
 void main() {
   late AppDatabase db;
   late OutboxRepository outbox;
@@ -57,10 +59,8 @@ void main() {
     return SyncRuntime(outbox: outbox, reconciler: reconciler, engine: engine);
   }
 
-  const confirmed = RequestVerification(
-    status: RequestVerificationStatus.confirmed,
-    orderId: 'ORDER-001',
-  );
+  Future<RequestVerification> confirmed(String id) =>
+      confirmedFor(outbox, id, orderId: 'ORDER-001');
   const notFound = RequestVerification(
     status: RequestVerificationStatus.notFound,
   );
@@ -100,7 +100,7 @@ void main() {
     await insertCheckout('restart-syncing-confirmed');
     await outbox.claimNext();
 
-    await runtimeWith((_) async => confirmed).initialize();
+    await runtimeWith(confirmed).initialize();
 
     final result = await outbox.getById('restart-syncing-confirmed');
     expect(result?.status, 'synced');
@@ -113,7 +113,7 @@ void main() {
     await insertCheckout('restart-failed-confirmed');
     await outbox.markFailed('restart-failed-confirmed', 'Lỗi trước đó');
 
-    await runtimeWith((_) async => confirmed).initialize();
+    await runtimeWith(confirmed).initialize();
 
     final result = await outbox.getById('restart-failed-confirmed');
     expect(result?.status, 'synced');

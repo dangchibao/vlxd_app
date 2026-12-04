@@ -111,7 +111,10 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
               ? null
               : () => attempt(() async {
                   if (!await c.restoreLocalDraft()) {
-                    throw StateError('Không có giỏ nháp phù hợp để khôi phục.');
+                    throw StateError(
+                      'Không có giỏ nháp phù hợp để khôi phục. '
+                      'Đơn đã gửi hoặc đã lưu nằm trong Trạng thái đồng bộ.',
+                    );
                   }
                 }),
         ),

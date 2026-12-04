@@ -93,6 +93,26 @@ class CartDraftRepository {
     ),
   );
 
+  /// Xóa nháp chỉ khi nó vẫn mang đúng [requestId]. Nháp của giỏ khác (đơn
+  /// tiếp theo, thẻ trình duyệt khác) được giữ nguyên.
+  Future<void> deleteIfRequest(String actorId, String requestId) =>
+      _serial(() async {
+        final rows = await db
+            .customSelect(
+              'SELECT payload FROM local_cart_drafts WHERE actor_id = ?',
+              variables: [Variable.withString(actorId)],
+            )
+            .get();
+        if (rows.isEmpty) return;
+        final raw = rows.single.read<String>('payload');
+        final payload = jsonDecode(raw);
+        if (payload is! Map || payload['requestId'] != requestId) return;
+        await db.customStatement(
+          'DELETE FROM local_cart_drafts WHERE actor_id = ? AND payload = ?',
+          [actorId, raw],
+        );
+      });
+
   /// Dùng cho test / khi cần đợi mọi thao tác ghi nháp hoàn tất.
   Future<void> flush() => _tail;
 }

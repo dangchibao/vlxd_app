@@ -174,10 +174,7 @@ Future<void> attempt(Future<void> Function() work) async {
   } catch (e) {
     Get.snackbar(
       'Chưa thực hiện được',
-      e
-          .toString()
-          .replaceFirst('Bad state: ', '')
-          .replaceFirst('Invalid argument(s): ', ''),
+      _saveErrorText(e),
       snackPosition: SnackPosition.BOTTOM,
       backgroundColor: Colors.white,
       duration: const Duration(seconds: 5),
@@ -211,7 +208,11 @@ String _saveErrorText(Object error) {
         return 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.';
     }
   }
-  return error.toString().replaceFirst(RegExp(r'^(Bad state: |Invalid argument\(s\): |Exception: )'), '');
+  // On Web, errors thrown inside a Firestore transaction arrive wrapped.
+  return error
+      .toString()
+      .replaceFirst(RegExp(r'^(Error: )?Dart exception: '), '')
+      .replaceFirst(RegExp(r'^(Bad state: |Invalid argument\(s\): |Exception: )'), '');
 }
 
 void _savedNotice(BuildContext context, String message, {SnackBarAction? action}) {

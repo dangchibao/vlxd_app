@@ -7,6 +7,8 @@ import 'package:vlxd_app/data/sync/offline_checkout_command.dart';
 import 'package:vlxd_app/data/sync/outbox_reconciler.dart';
 import 'package:vlxd_app/data/sync/outbox_repository.dart';
 
+import 'confirmed_order.dart';
+
 void main() {
   late AppDatabase db;
   late OutboxRepository outbox;
@@ -24,12 +26,9 @@ void main() {
       verifyRequest: (id) async {
         checks[id] = (checks[id] ?? 0) + 1;
         final status = server[id] ?? RequestVerificationStatus.uncertain;
-        return RequestVerification(
-          status: status,
-          orderId: status == RequestVerificationStatus.confirmed
-              ? 'order-$id'
-              : null,
-        );
+        return status == RequestVerificationStatus.confirmed
+            ? confirmedFor(outbox, id, orderId: 'order-$id')
+            : RequestVerification(status: status);
       },
     );
     recovery = AutoRecoveryService(outbox: outbox, reconciler: reconciler);
@@ -74,6 +73,23 @@ void main() {
     server['one'] = RequestVerificationStatus.confirmed;
     expect(await recovery.sweep(actorId: 'employee-A'), 1);
     expect((await outbox.getById('one'))!.status, 'synced');
+  });
+
+  test('a checkout still being sent is not checked until it ends', () async {
+    await insert('busy');
+    server['busy'] = RequestVerificationStatus.notFound;
+    var sending = true;
+    final guarded = AutoRecoveryService(
+      outbox: outbox,
+      reconciler: recovery.reconciler,
+      isSending: (id) => sending && id == 'busy',
+    );
+    await guarded.sweep(actorId: 'employee-A');
+    expect(checks['busy'], isNull);
+    sending = false;
+    await guarded.sweep(actorId: 'employee-A');
+    expect(checks['busy'], 1);
+    expect(guarded.lastAbsent.map((row) => row.id), ['busy']);
   });
 
   test('notFound is never re-sent, reset or approved', () async {

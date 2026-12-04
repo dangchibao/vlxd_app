@@ -26,6 +26,60 @@ class OutboxRepository {
 
   OutboxRepository(this.db);
 
+  /// An online checkout that was sent, or was about to be, without a verified
+  /// result.
+  static const unverifiedPrefix = 'unverified:';
+
+  /// The server holds different content under this request ID.
+  static const conflictPrefix = 'conflict:';
+
+  static bool isConflict(PendingOperation row) =>
+      row.status == 'failed' &&
+      row.lastError?.startsWith(conflictPrefix) == true;
+
+  /// A record a person closed after comparing it with the server.
+  static const reconciledPrefix = 'reconciled:';
+
+  static bool isReconciled(PendingOperation row) =>
+      row.status == 'cancelled' &&
+      row.lastError?.startsWith(reconciledPrefix) == true;
+
+  /// Records the exact checkout BEFORE it is sent online, so that it survives a
+  /// crash or a lost reply. Stored as `failed`: never dispatched on its own and
+  /// never cancellable; only a server check or a reviewed resend changes it.
+  /// Throws if the request ID is already in the Outbox.
+  Future<void> journalOnlineCheckout(OfflineCheckoutCommand command) async {
+    await db
+        .into(db.pendingOperations)
+        .insert(
+          PendingOperationsCompanion.insert(
+            id: command.requestId,
+            operationType: 'checkout.v1',
+            payloadJson: command.encode(),
+            status: const Value('failed'),
+            attempts: const Value(1),
+            lastError: const Value(
+              '$unverifiedPrefix đã gửi trực tuyến, chưa xác nhận kết quả',
+            ),
+          ),
+        );
+  }
+
+  /// Removes the pre-send record once its outcome is certain (saved and
+  /// verified, or never applied). Leaves it alone if anything else touched it.
+  /// Returns true when no record remains for the request ID.
+  Future<bool> discardOnlineCheckout(OfflineCheckoutCommand command) async {
+    await (db.delete(db.pendingOperations)..where(
+          (t) =>
+              t.id.equals(command.requestId) &
+              t.payloadJson.equals(command.encode()) &
+              t.attempts.equals(1) &
+              t.status.isIn(['failed', 'synced']),
+        ))
+        .go();
+    return await getById(command.requestId) == null;
+  }
+
   /// Tìm giao dịch theo requestId.
   ///
   /// Trả về null nếu giao dịch chưa có trong Outbox.
@@ -40,9 +94,45 @@ class OutboxRepository {
     )..where((t) => t.id.equals(requestId))).getSingleOrNull();
   }
 
-  Future<bool> requeueReviewed(PendingOperation expected) async {
-    if (expected.status != 'failed') return false;
-    final count =
+  /// Takes a record a person asked to send straight to `syncing`, only while it
+  /// is exactly as they reviewed it. It never waits in `pending`, where it could
+  /// be sent later without being asked again. Payload and ID are not changed.
+  Future<PendingOperation?> claimReviewed(PendingOperation expected) async {
+    if (!['pending', 'failed'].contains(expected.status) ||
+        isConflict(expected)) {
+      return null;
+    }
+    return db.transaction(() async {
+      final error = expected.lastError;
+      final changed =
+          await (db.update(db.pendingOperations)..where(
+                (t) =>
+                    t.id.equals(expected.id) &
+                    t.status.equals(expected.status) &
+                    t.attempts.equals(expected.attempts) &
+                    t.payloadJson.equals(expected.payloadJson) &
+                    (error == null
+                        ? t.lastError.isNull()
+                        : t.lastError.equals(error)),
+              ))
+              .write(
+                PendingOperationsCompanion(
+                  status: const Value('syncing'),
+                  attempts: Value(expected.attempts + 1),
+                  lastError: Value(
+                    'claim:${DateTime.now().millisecondsSinceEpoch}',
+                  ),
+                ),
+              );
+      return changed == 1 ? await getById(expected.id) : null;
+    });
+  }
+
+  /// Closes a reviewed record that must not be sent. The record and its payload
+  /// stay on the device; it is never reported as synced.
+  Future<bool> closeReconciled(PendingOperation expected, String note) async {
+    if (!isConflict(expected)) return false;
+    final changed =
         await (db.update(db.pendingOperations)..where(
               (t) =>
                   t.id.equals(expected.id) &
@@ -51,12 +141,12 @@ class OutboxRepository {
                   t.payloadJson.equals(expected.payloadJson),
             ))
             .write(
-              const PendingOperationsCompanion(
-                status: Value('pending'),
-                lastError: Value('manual-retry-verified'),
+              PendingOperationsCompanion(
+                status: const Value('cancelled'),
+                lastError: Value('$reconciledPrefix $note'),
               ),
             );
-    return count == 1;
+    return changed == 1;
   }
 
   static bool canCancel(PendingOperation row) =>

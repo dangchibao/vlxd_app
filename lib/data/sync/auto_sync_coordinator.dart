@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart';
-
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../controllers/shop_controller.dart';
@@ -12,6 +10,7 @@ import 'offline_checkout_preflight.dart';
 import 'offline_book_operation.dart';
 import 'outbox_reconciler.dart';
 import 'outbox_repository.dart';
+import 'server_check_schedule.dart';
 import 'sync_engine.dart';
 import 'sync_runtime.dart';
 
@@ -37,6 +36,15 @@ class AutoSyncCoordinator {
   final SyncRuntime runtime;
 
   Timer? _timer;
+  /// Repeated checks of unresolved records: spaced out, then stopped.
+  final _checks = ServerCheckSchedule();
+  /// Unsent records are only spaced out: they must go once the server answers.
+  final _sendChecks = ServerCheckSchedule(
+    maxDelay: const Duration(minutes: 1),
+    maxAnswers: null,
+    maxTries: null,
+  );
+  bool _wasConnected = true;
   final bool Function()? canSync;
   final Map<String, DateTime> _retryAfter = {};
   bool get _sessionReady => canSync?.call() ?? true;
@@ -53,6 +61,8 @@ class AutoSyncCoordinator {
   late final AutoRecoveryService _recovery = AutoRecoveryService(
     outbox: outbox,
     reconciler: reconciler,
+    schedule: _checks,
+    isSending: shop.isSendingCheckout,
   );
 
   AutoSyncCoordinator({
@@ -113,63 +123,20 @@ class AutoSyncCoordinator {
     unawaited(checkNow());
   }
 
-  Future<String> reviewAndRetry(String id) async {
-    final uid = auth.currentUser?.uid;
-    if (!_sessionReady || uid == null || shop.actor?.id != uid) {
-      throw StateError('Phiên đồng bộ không hợp lệ.');
+  /// [manual]: a person asked, so earlier spacing and limits no longer apply.
+  Future<void> checkNow({bool manual = false}) async {
+    if (manual) {
+      _checks.reset();
+      _sendChecks.reset();
+      _retryAfter.clear();
     }
-    final row = await outbox.getById(id);
-    if (row == null ||
-        row.status != 'failed' ||
-        offlineOperationOwner(row) != uid) {
-      throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+    final connected =
+        shop.syncError == null && !shop.syncing && !shop.showingOfflineSnapshot;
+    if (connected && !_wasConnected) {
+      _checks.connectionRestored();
+      _sendChecks.connectionRestored();
     }
-    if (row.operationType == 'checkout.v1' &&
-        OfflineCheckoutCommand.decode(row.payloadJson).negativeReason
-            .trim()
-            .isNotEmpty) {
-      throw StateError('Đơn có yêu cầu bán âm cần đối chiếu với chủ cửa hàng.');
-    }
-    final result = await reconciler.reconcile(id);
-    if (result == ReconcileResult.confirmed) {
-      return 'Máy chủ đã xác nhận giao dịch.';
-    }
-    if (result != ReconcileResult.notFound) {
-      throw StateError(
-        'Chưa xác minh được trên máy chủ. Hãy thử lại khi có mạng.',
-      );
-    }
-    if (auth.currentUser?.uid != uid ||
-        shop.actor?.id != uid ||
-        !await outbox.requeueReviewed(row)) {
-      throw StateError('Giao dịch hoặc phiên đăng nhập đã thay đổi.');
-    }
-    await checkNow();
-    return 'Đã đưa giao dịch vào hàng đợi.';
-  }
-
-  Future<void> cancelReviewed(String id) async {
-    final uid = auth.currentUser?.uid;
-    final row = await outbox.getById(id);
-    if (uid == null ||
-        shop.actor?.id != uid ||
-        row == null ||
-        offlineOperationOwner(row) != uid ||
-        !OutboxRepository.canCancel(row)) {
-      throw StateError('Giao dịch đã thay đổi hoặc chưa thể bỏ an toàn.');
-    }
-    if (row.attempts > 0 &&
-        await reconciler.reconcile(id) != ReconcileResult.notFound) {
-      throw StateError('Chưa xác minh được giao dịch vắng mặt trên máy chủ.');
-    }
-    if (auth.currentUser?.uid != uid ||
-        shop.actor?.id != uid ||
-        !await outbox.cancelReviewed(row)) {
-      throw StateError('Giao dịch hoặc phiên đăng nhập đã thay đổi.');
-    }
-  }
-
-  Future<void> checkNow() async {
+    _wasConnected = connected;
     if (_running || _stopped || !_sessionReady) return;
     final user = auth.currentUser;
     if (user == null || !shop.isLive || shop.actor?.id != user.uid) return;
@@ -225,19 +192,26 @@ class AutoSyncCoordinator {
           // Chỉ xử lý bản ghi failed do LỖI MẠNG tạm thời.
           // Đọc server trước khi thay đổi trạng thái. Mỗi nhịp tối đa
           // một lần khôi phục; uncertain/permanent không bao giờ retry.
-          await _recoverOneTemporaryFailure(user.uid);
+          await _requeueAbsentTemporary(user.uid);
           return;
         }
         final next = pending;
+        if (!_sendChecks.isDue(next.id)) return;
 
         // Don't auto-send if the server cannot AUTHORITATIVELY confirm
         // that this request doesn't exist. Firebase cache is not enough.
         final verification = await reconciler.verifyOperation(next);
-        if (verification.status == RequestVerificationStatus.confirmed) {
+        if (verification.status == RequestVerificationStatus.confirmed ||
+            verification.status == RequestVerificationStatus.conflict) {
+          // Xung đột chỉ cách ly đúng đơn đó, các đơn khác vẫn đi tiếp.
           await reconciler.reconcile(next.id);
           continue;
         }
-        if (verification.status != RequestVerificationStatus.notFound) return;
+        if (verification.status != RequestVerificationStatus.notFound) {
+          _sendChecks.unreachable(next.id);
+          return;
+        }
+        _sendChecks.forget(next.id);
 
         // The dispatcher checks identity, price, permissions and server
         // requestId again within its own protected transaction path.
@@ -260,19 +234,16 @@ class AutoSyncCoordinator {
     }
   }
 
-  Future<void> _recoverOneTemporaryFailure(String actorId) async {
-    final table = outbox.db.pendingOperations;
-    final failed =
-        await (outbox.db.select(table)
-              ..where(
-                (t) =>
-                    t.status.equals('failed') & t.lastError.like('temporary:%'),
-              )
-              ..orderBy([(t) => OrderingTerm.asc(t.createdAt)])
-              ..limit(20))
-            .get();
-    for (final row in failed) {
-      if (offlineOperationOwner(row) != actorId ||
+  /// Chỉ xử lý bản ghi failed do LỖI MẠNG tạm thời mà lượt quét vừa rồi đã
+  /// đọc máy chủ và không thấy. Nhịp kiểm tra và giới hạn do [_checks] quyết
+  /// định; uncertain/permanent không bao giờ tự gửi lại.
+  Future<void> _requeueAbsentTemporary(String actorId) async {
+    for (final row in _recovery.lastAbsent) {
+      final error = row.lastError;
+      if (row.status != 'failed' ||
+          error == null ||
+          !error.startsWith('temporary:') ||
+          offlineOperationOwner(row) != actorId ||
           row.attempts < 1 ||
           (_retryAfter[row.id]?.isAfter(DateTime.now()) ?? false)) {
         continue;
@@ -282,7 +253,7 @@ class AutoSyncCoordinator {
             command: OfflineCheckoutCommand.decode(row.payloadJson),
             operationId: row.id,
             status: row.status,
-            lastError: row.lastError,
+            lastError: error,
             attempts: row.attempts,
             actorId: actorId,
           )) {
@@ -293,20 +264,12 @@ class AutoSyncCoordinator {
           !shop.isLive) {
         return;
       }
-      final verification = await reconciler.verifyOperation(row);
-      if (verification.status == RequestVerificationStatus.confirmed) {
-        await reconciler.reconcile(row.id);
-        return;
-      }
-      if (verification.status != RequestVerificationStatus.notFound) return;
-      if (_stopped || !_sessionReady || auth.currentUser?.uid != actorId || shop.actor?.id != actorId) return;
       await outbox.requeueVerifiedTemporary(
         id: row.id,
         expectedAttempts: row.attempts,
-        expectedError: row.lastError!,
+        expectedError: error,
         maxAttempts: null,
       );
-      return;
     }
   }
 

@@ -1,12 +1,13 @@
 import 'package:drift/drift.dart';
 
 import '../local/app_database.dart';
+import 'checkout_content.dart';
 import 'firebase_request_verifier.dart';
 import 'offline_checkout_command.dart';
 import 'offline_book_operation.dart';
 import 'outbox_repository.dart';
 
-enum ReconcileResult { confirmed, notFound, uncertain, unsupported }
+enum ReconcileResult { confirmed, notFound, uncertain, unsupported, conflict }
 
 typedef RequestVerifier = Future<RequestVerification> Function(
   String requestId,
@@ -34,7 +35,25 @@ class OutboxReconciler {
       if (operation.operationType == 'checkout.v1') {
         final command = OfflineCheckoutCommand.decode(operation.payloadJson);
         if (command.requestId == operation.id) {
-          return await verifyRequest(command.requestId);
+          final found = await verifyRequest(command.requestId);
+          if (found.status != RequestVerificationStatus.confirmed) {
+            return found;
+          }
+          final order = found.order;
+          final same = order == null
+              ? null
+              : matchesSentCheckout(command, order);
+          if (same == true) return found;
+          return RequestVerification(
+            status: same == null
+                ? RequestVerificationStatus.uncertain
+                : RequestVerificationStatus.conflict,
+            orderId: found.orderId,
+            order: order,
+            message: same == null
+                ? 'Không đủ dữ liệu để đối chiếu hóa đơn ${found.orderId ?? ''}'
+                : 'Hóa đơn ${found.orderId} trên máy chủ khác nội dung trên máy này',
+          );
         }
       }
     } catch (_) {}
@@ -113,6 +132,29 @@ class OutboxReconciler {
       case RequestVerificationStatus.uncertain:
         // Chưa rõ kết quả, giữ nguyên Outbox.
         return ReconcileResult.uncertain;
+
+      case RequestVerificationStatus.conflict:
+        // Giữ nguyên nội dung trên máy: không đánh dấu đồng bộ, không xóa,
+        // không gửi, chỉ ghi rõ là cần đối chiếu.
+        final marked =
+            await (db.update(db.pendingOperations)..where(
+                  (t) =>
+                      t.id.equals(operationId) &
+                      t.payloadJson.equals(operation.payloadJson) &
+                      t.attempts.equals(operation.attempts) &
+                      t.status.isIn(['pending', 'failed']),
+                ))
+                .write(
+                  PendingOperationsCompanion(
+                    status: const Value('failed'),
+                    lastError: Value(
+                      '${OutboxRepository.conflictPrefix} ${verification.message ?? ''}',
+                    ),
+                  ),
+                );
+        return marked == 1
+            ? ReconcileResult.conflict
+            : ReconcileResult.uncertain;
     }
   }
 }

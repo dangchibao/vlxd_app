@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../firestore_repository.dart';
 import '../local/app_database.dart';
 import '../../domain/shop.dart';
+import 'checkout_content.dart';
 import 'firebase_request_verifier.dart';
 import 'offline_checkout_command.dart';
 import 'offline_checkout_preflight.dart';
@@ -56,7 +57,7 @@ class FirebaseCheckoutDispatcher {
     }
     if (OfflineBookOperation.supports(operation.operationType)) {
       final command = OfflineBookOperation.decode(operation);
-      final actor = await _authorizedActor(command.actorId);
+      final actor = await authorizedActor(command.actorId);
       await repository.transact(
         (data, current) =>
             _validateBusiness(() => command.apply(data, current)),
@@ -89,11 +90,12 @@ class FirebaseCheckoutDispatcher {
       throw StateError('Hóa đơn không có sản phẩm.');
     }
 
-    final actor = await _authorizedActor(command.actorId);
+    final actor = await authorizedActor(command.actorId);
     await _dispatchCheckout(command, actor);
   }
 
-  Future<Actor> _authorizedActor(String actorId) async {
+  /// The signed-in account with the role the server holds for it now.
+  Future<Actor> authorizedActor(String actorId) async {
     // Không sử dụng actorId trong JSON để tự cấp quyền.
     final currentUser = auth.currentUser;
 
@@ -151,6 +153,7 @@ class FirebaseCheckoutDispatcher {
 
     switch (before.status) {
       case RequestVerificationStatus.confirmed:
+      case RequestVerificationStatus.conflict:
         // Không tự xác nhận lệnh cũ chỉ dựa vào requestId.
         // OutboxReconciler chịu trách nhiệm đối chiếu.
         throw StateError(
@@ -229,11 +232,15 @@ class FirebaseCheckoutDispatcher {
     // Xác minh server sau transaction.
     final after = await verifier.verify(command.requestId);
 
+    final stored = after.order;
     if (after.status != RequestVerificationStatus.confirmed ||
         after.orderId == null ||
-        after.orderId != order['id']) {
+        after.orderId != order['id'] ||
+        stored == null ||
+        // Giao dịch có thể trả về đơn đã tồn tại với nội dung khác.
+        matchesSentCheckout(command, stored) != true) {
       throw StateError(
-        'Firebase chưa xác nhận đầy đủ hóa đơn. '
+        'Firebase chưa xác nhận đúng nội dung hóa đơn. '
         'Giữ Outbox để đối chiếu.',
       );
     }

@@ -14,7 +14,34 @@ class SyncEngine {
 
   SyncEngine({required this.outbox, required this.dispatcher});
 
-  Future<SyncAttemptResult> processNext({String? expectedId}) async {
+  Future<SyncAttemptResult> processNext({String? expectedId}) =>
+      _send(() => outbox.claimNext(expectedId: expectedId));
+
+  /// Sends exactly the record a person reviewed, and nothing else.
+  Future<SyncAttemptResult> sendReviewed(PendingOperation expected) =>
+      _send(() => outbox.claimReviewed(expected), reviewed: expected);
+
+  /// A refused resend says nothing about an earlier send whose result is still
+  /// unknown, so it must never turn such a record into one that can be dropped.
+  static SyncFailureKind _kindAfter(
+    PendingOperation? reviewed,
+    SyncFailureKind kind,
+  ) {
+    final earlier = reviewed?.lastError;
+    if (reviewed == null ||
+        reviewed.attempts == 0 ||
+        earlier?.startsWith('permanent:') == true ||
+        (kind == SyncFailureKind.temporary &&
+            earlier?.startsWith('temporary:') == true)) {
+      return kind;
+    }
+    return SyncFailureKind.uncertain;
+  }
+
+  Future<SyncAttemptResult> _send(
+    Future<PendingOperation?> Function() claim, {
+    PendingOperation? reviewed,
+  }) async {
     if (_running) {
       return SyncAttemptResult.busy;
     }
@@ -22,7 +49,7 @@ class SyncEngine {
     _running = true;
 
     try {
-      final operation = await outbox.claimNext(expectedId: expectedId);
+      final operation = await claim();
 
       if (operation == null) {
         return SyncAttemptResult.idle;
@@ -39,7 +66,10 @@ class SyncEngine {
         // An external state change won the race. Never report success.
         return completed ? SyncAttemptResult.synced : SyncAttemptResult.failed;
       } catch (error) {
-        final kind = SyncFailureClassifier.classify(error);
+        final kind = _kindAfter(
+          reviewed,
+          SyncFailureClassifier.classify(error),
+        );
 
         await outbox.failClaimed(
           id: operation.id,

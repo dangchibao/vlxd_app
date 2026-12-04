@@ -258,8 +258,9 @@ class FirestoreRepository implements TransactionalShopRepository {
       // One immutable audit envelope per commit, required by Security Rules.
       final auditId = 'commit-$mutationId';
       final revision = snapshot.revision + 1;
+      final attempt = TransactionAttempt();
       try {
-        await firestore.runTransaction((tx) async {
+        await runGuardedTransaction(firestore, attempt, (tx) async {
           final current = await tx.get(meta);
           if (((current.data()?['revision'] as int?) ?? 0) !=
                   snapshot.revision ||
@@ -310,8 +311,29 @@ class FirestoreRepository implements TransactionalShopRepository {
         });
         return (data: next, result: result);
       } on RevisionConflict {
+        // A lost acknowledgement is retried by the SDK and then looks like a
+        // conflict caused by our own commit. The receipt tells them apart.
+        if (attempt.commitSent && await _commitApplied(auditId)) {
+          return (data: next, result: result);
+        }
         continue;
+      } on TimeoutException {
+        if (!attempt.commitSent) {
+          // The handler refuses to write from now on, so nothing was saved.
+          throw FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'deadline-exceeded',
+            message: 'Firebase chưa phản hồi trong thời gian chờ.',
+          );
+        }
+        if (await _commitApplied(auditId)) return (data: next, result: result);
+        // Absence is not final: the commit may still be in flight.
+        throw const UnconfirmedCommit();
       } on FirebaseException catch (error) {
+        if (attempt.commitSent && await _commitApplied(auditId)) {
+          return (data: next, result: result);
+        }
+        final rejected = _rejectedCodes.contains(error.code);
         // Rules may reject a stale revision before the native SDK reports an
         // ABORTED conflict. Only retry when a server read proves another commit
         // actually advanced it. Permission failures at the same revision stay errors.
@@ -326,15 +348,126 @@ class FirestoreRepository implements TransactionalShopRepository {
             continue;
           }
         }
-        rethrow;
+        if (!attempt.commitSent || rejected) rethrow;
+        // No answer for a commit that may still be in flight: a missing receipt
+        // is not final. Only a newer revision proves it can no longer apply.
+        if (!await _revisionAdvanced(snapshot.revision)) {
+          throw const UnconfirmedCommit();
+        }
+        if (await _commitApplied(auditId)) return (data: next, result: result);
+        continue;
+      } catch (_) {
+        if (!attempt.commitSent) rethrow;
+        if (await _commitApplied(auditId)) return (data: next, result: result);
+        throw const UnconfirmedCommit();
       }
     }
     throw StateError(
       'Máy khác vừa cập nhật. Vui lòng thử lại, giỏ hàng vẫn được giữ.',
     );
   }
+
+  /// Errors with which the server refuses a commit outright.
+  static const _rejectedCodes = {
+    'permission-denied',
+    'unauthenticated',
+    'invalid-argument',
+    'aborted',
+    'failed-precondition',
+  };
+
+  Future<bool> _revisionAdvanced(int revision) async {
+    try {
+      final current = await _serverMeta();
+      return ((current.data()?['revision'] as int?) ?? 0) > revision;
+    } catch (_) {
+      throw const UnconfirmedCommit();
+    }
+  }
+
+  /// Reads the commit receipt written with every commit. Returns false only
+  /// when the server confirms that it does not exist.
+  Future<bool> _commitApplied(String auditId) async {
+    try {
+      final receipt = await readServerSnapshot(
+        rows('audit').doc(auditId).get(const GetOptions(source: Source.server)),
+        (s) => s.metadata,
+      );
+      return receipt.exists;
+    } catch (_) {
+      throw const UnconfirmedCommit();
+    }
+  }
 }
 
 class RevisionConflict implements Exception {
   const RevisionConflict();
 }
+
+/// The commit may have been applied, but the server could not confirm it.
+/// Not a [FirebaseException]: callers must not queue the work offline.
+class UnconfirmedCommit implements Exception {
+  const UnconfirmedCommit();
+  @override
+  String toString() =>
+      'Chưa xác minh được kết quả với máy chủ, có thể đã lưu. Giữ nguyên '
+      'màn hình đang nhập; khi có mạng hãy kiểm tra lịch sử chứng từ. Không '
+      'đóng rồi nhập lại phiếu mới khi chưa kiểm tra.';
+}
+
+class _AbandonedTransaction implements Exception {
+  const _AbandonedTransaction();
+}
+
+/// Tracks one `runTransaction` call. On Web, FlutterFire turns an error thrown
+/// by the handler into a JavaScript `Error("Dart exception: …")`, so typed
+/// catches never match. [guard] rethrows the original error instead; on
+/// native platforms the error is already the original and nothing changes.
+class TransactionAttempt {
+  Object? _error;
+  StackTrace? _stack;
+  bool _abandoned = false;
+
+  /// True once a handler has completed, so the SDK may have sent a commit.
+  bool commitSent = false;
+
+  /// Wraps the transaction handler; the SDK may call it several times.
+  Future<R> run<R>(Future<R> Function() body) async {
+    _error = null;
+    _stack = null;
+    try {
+      if (_abandoned) throw const _AbandonedTransaction();
+      final value = await body();
+      // After the caller gave up (Web timeout), never let a late run commit.
+      if (_abandoned) throw const _AbandonedTransaction();
+      commitSent = true;
+      return value;
+    } catch (error, stack) {
+      _error = error;
+      _stack = stack;
+      rethrow;
+    }
+  }
+
+  /// Wraps the `runTransaction` call.
+  Future<T> guard<T>(Future<T> Function() transaction) async {
+    try {
+      return await transaction();
+    } catch (error) {
+      _abandoned = true;
+      final original = _error;
+      if (original != null && !identical(original, error)) {
+        Error.throwWithStackTrace(original, _stack ?? StackTrace.current);
+      }
+      rethrow;
+    }
+  }
+}
+
+Future<void> runGuardedTransaction(
+  FirebaseFirestore firestore,
+  TransactionAttempt attempt,
+  Future<void> Function(Transaction tx) handler,
+) => attempt.guard(
+  () => firestore.runTransaction((tx) => attempt.run(() => handler(tx))),
+);

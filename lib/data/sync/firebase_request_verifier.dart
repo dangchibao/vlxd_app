@@ -1,17 +1,28 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../firestore_repository.dart';
+import 'checkout_content.dart';
 import 'request_verification_logic.dart';
 import 'offline_book_operation.dart';
 
-enum RequestVerificationStatus { confirmed, notFound, uncertain }
+/// [conflict]: the server holds something else under this request ID.
+enum RequestVerificationStatus { confirmed, notFound, uncertain, conflict }
 
 class RequestVerification {
   final RequestVerificationStatus status;
   final String? orderId;
   final String? message;
 
-  const RequestVerification({required this.status, this.orderId, this.message});
+  /// The server invoice as it was created (before any partial return), so
+  /// callers can compare it with what was sent.
+  final Map<String, dynamic>? order;
+
+  const RequestVerification({
+    required this.status,
+    this.orderId,
+    this.message,
+    this.order,
+  });
 }
 
 class FirebaseRequestVerifier {
@@ -131,10 +142,34 @@ class FirebaseRequestVerifier {
         );
       }
 
-      // Chỉ xác nhận khi request và hóa đơn khớp nhau.
+      final original = await originalInvoice(
+        Map<String, dynamic>.from(orderValue as Map),
+        (entryId) async {
+          final entry = await FirestoreRepository.readServerSnapshot(
+            store
+                .collection('businessEntries')
+                .doc(entryId)
+                .get(const GetOptions(source: Source.server)),
+            (snapshot) => snapshot.metadata,
+          );
+          final value = entry.data()?['value'];
+          return value is Map ? Map<String, dynamic>.from(value) : null;
+        },
+      );
+      if (original == null) {
+        return RequestVerification(
+          status: RequestVerificationStatus.uncertain,
+          orderId: orderId,
+          message: 'Không đọc được hóa đơn $orderId trước khi trả hàng',
+        );
+      }
+
+      // Chỉ xác nhận mã khi request và hóa đơn trỏ đúng nhau. Nội dung
+      // được đối chiếu riêng (checkout_content.dart).
       return RequestVerification(
         status: RequestVerificationStatus.confirmed,
         orderId: orderId,
+        order: original,
       );
     } catch (error) {
       // Mất mạng, thiếu quyền hoặc lỗi Firebase:

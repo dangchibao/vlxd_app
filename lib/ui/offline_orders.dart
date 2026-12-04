@@ -11,9 +11,11 @@ import '../data/sync/outbox_repository.dart';
 import '../data/sync/outbox_reconciler.dart';
 import '../data/sync/offline_book_operation.dart';
 import '../data/sync/auto_sync_coordinator.dart';
+import '../data/sync/firebase_request_verifier.dart';
+import '../data/sync/manual_outbox.dart';
 
-/// Màn hình CHỈ ĐỌC các giao dịch đã lưu trên thiết bị.
-/// Không gọi SyncRuntime, SyncEngine, retryFailed hay xóa bản ghi.
+/// Các giao dịch đã lưu trên thiết bị. Chỉ gửi, bỏ hoặc đóng một bản ghi khi
+/// người dùng yêu cầu đúng bản ghi đó, qua [ManualOutbox]. Không xóa bản ghi.
 class OfflineOrdersPage extends StatefulWidget {
   const OfflineOrdersPage({super.key});
 
@@ -26,6 +28,17 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   String _searchText = '';
   String _statusFilter = 'active';
 
+  bool _acting = false;
+
+  bool get _canAct => Get.isRegistered<ManualOutbox>();
+
+  bool get _isOwner =>
+      Get.isRegistered<ShopController>() &&
+      Get.find<ShopController>().actor?.canAdmin == true;
+
+  /// Bản không tự gửi: giao dịch chờ cũng phải do người dùng gửi.
+  bool get _manualOnly => !Get.isRegistered<AutoSyncCoordinator>();
+
   @override
   void initState() {
     super.initState();
@@ -34,6 +47,38 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
 
   void _reload() {
     _operations = _watchOperations();
+    if (_canAct) {
+      Get.find<ManualOutbox>().recoverInterrupted().ignore();
+    }
+  }
+
+  bool _canSend(PendingOperation row) =>
+      _canAct &&
+      !OutboxRepository.isConflict(row) &&
+      (row.status == 'failed' || (row.status == 'pending' && _manualOnly));
+
+  String _sendLabel(PendingOperation row) =>
+      row.status == 'failed' ? 'Xác minh và gửi lại' : 'Gửi giao dịch này';
+
+  void _say(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 6)),
+    );
+  }
+
+  /// Chạy một thao tác của người dùng; không cho bấm chồng.
+  Future<void> _act(Future<String?> Function() action) async {
+    if (_acting) return;
+    _acting = true;
+    try {
+      final message = await action();
+      if (message != null) _say(message);
+    } catch (error) {
+      _say('$error');
+    } finally {
+      _acting = false;
+    }
   }
 
   Stream<List<PendingOperation>> _watchOperations() {
@@ -76,20 +121,56 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     return 'Chưa có tên khách hàng';
   }
 
-  Future<void> _retry(String id) async {
-    try {
-      final message = await Get.find<AutoSyncCoordinator>().reviewAndRetry(id);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
+  Future<void> _retry(PendingOperation row) => _act(() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${_sendLabel(row)}?'),
+        content: Text(
+          'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
+          'giữ nguyên mã. Máy chủ được kiểm tra trước: nếu đã có thì không gửi '
+          'thêm.\n\nKhông gửi nếu bạn đã bán lại hoặc ghi tay giao dịch này.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Quay lại'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-offline-send'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Gửi'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return null;
+    _say('Đang kiểm tra máy chủ…');
+    return Get.find<ManualOutbox>().send(row.id);
+  });
+
+  /// Chủ cửa hàng đóng một bản ghi khác với máy chủ, sau khi đối chiếu.
+  Future<void> _close(String id) => _act(() async {
+    final actions = Get.find<ManualOutbox>();
+    final found = await actions.review(id);
+    final status = found.verification.status;
+    if (status == RequestVerificationStatus.uncertain) {
+      return 'Chưa đọc được máy chủ. Hãy thử lại khi có mạng.';
     }
-  }
+    if (status == RequestVerificationStatus.confirmed) {
+      return actions.close(id, 'Nội dung khớp với máy chủ');
+    }
+    if (status != RequestVerificationStatus.conflict) {
+      return 'Máy chủ chưa có đơn này. Chưa đủ căn cứ để đóng, bản ghi được giữ nguyên.';
+    }
+    if (!mounted) return null;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _CloseReviewDialog(found: found),
+    );
+    if (reason == null || !mounted) return null;
+    return actions.close(id, reason);
+  });
 
   Future<void> _cancel(String id) async {
     final confirmed = await showDialog<bool>(
@@ -112,14 +193,10 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    try {
-      await Get.find<AutoSyncCoordinator>().cancelReviewed(id);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
-    }
+    await _act(() async {
+      await Get.find<ManualOutbox>().cancel(id);
+      return null;
+    });
   }
 
   Widget _bookTile(PendingOperation row) {
@@ -133,14 +210,14 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
         subtitle: Text(
           '$detail\n${_statusText(row.status)}${row.status == 'failed' ? '\n${row.lastError ?? ''}' : ''}',
         ),
-        trailing: Get.isRegistered<AutoSyncCoordinator>()
+        trailing: _canAct
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (row.status == 'failed')
+                  if (_canSend(row))
                     IconButton(
-                      tooltip: 'Xác minh và gửi lại',
-                      onPressed: () => _retry(row.id),
+                      tooltip: _sendLabel(row),
+                      onPressed: () => _retry(row),
                       icon: const Icon(Icons.sync),
                     ),
                   if (OutboxRepository.canCancel(row))
@@ -184,6 +261,12 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   String _money(num amount) =>
       '${NumberFormat.decimalPattern('vi_VN').format(amount)} đ';
 
+  String _rowStatus(PendingOperation row) => OutboxRepository.isConflict(row)
+      ? 'Cần đối chiếu'
+      : OutboxRepository.isReconciled(row)
+      ? 'Đã đối chiếu và đóng'
+      : _statusText(row.status);
+
   String _statusText(String status) => switch (status) {
     'pending' => 'Chờ đồng bộ',
     'syncing' => 'Đang xử lý',
@@ -219,7 +302,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       'KHONG PHAI HOA DON - KHONG TU GUI LAI',
       'Ma tham chieu: ${_shortReference(operation.id)}',
       'Request ID: ${operation.id}',
-      'Trang thai tren may: ${_statusText(operation.status)}',
+      'Trang thai tren may: ${_rowStatus(operation)}',
       'So lan thu: ${operation.attempts}',
       'Thoi diem luu: ${_date(operation.createdAt)}',
       'Ma khach hang: ${command.customerId}',
@@ -258,7 +341,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                   Text('Mã tham chiếu: ${_shortReference(operation.id)}'),
                   SelectableText('Request ID (kỹ thuật): ${operation.id}'),
                   const SizedBox(height: 8),
-                  Text('Trạng thái: ${_statusText(operation.status)}'),
+                  Text('Trạng thái: ${_rowStatus(operation)}'),
                   if (operation.status == 'failed') ...[
                     const SizedBox(height: 8),
                     Container(
@@ -267,11 +350,17 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                         color: const Color(0xFFFFF2E8),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Text(
-                        'CẦN KIỂM TRA: Không tự tạo lại đơn. Quản lý cần đối chiếu '
-                        'Request ID trên Firebase và xác minh hóa đơn, tồn kho '
-                        'trước khi quyết định xử lý.',
-                        style: TextStyle(
+                      child: Text(
+                        OutboxRepository.isConflict(operation)
+                            ? 'CẦN ĐỐI CHIẾU: máy chủ có hóa đơn cùng mã nhưng nội '
+                                  'dung khác bản dưới đây. Bản trên máy được giữ '
+                                  'nguyên và không gửi lại. So sánh với hóa đơn trên '
+                                  'Firebase, xử lý phần chênh, rồi bấm "Kết thúc '
+                                  'đối chiếu".'
+                            : 'CẦN KIỂM TRA: Không tự tạo lại đơn. Quản lý cần đối chiếu '
+                                  'Request ID trên Firebase và xác minh hóa đơn, tồn kho '
+                                  'trước khi quyết định xử lý.',
+                        style: const TextStyle(
                           color: Color(0xFF8A3B00),
                           fontWeight: FontWeight.w700,
                         ),
@@ -319,6 +408,17 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                         '${line.note.isEmpty ? '' : '\nGhi chú: ${line.note}'}',
                       ),
                     ),
+                  if (ManualOutbox.canClose(operation) && !_isOwner)
+                    const Text(
+                      'Chỉ chủ cửa hàng được kết thúc đối chiếu. Bản ghi được giữ nguyên.',
+                    ),
+                  if (command.negativeReason.trim().isNotEmpty &&
+                      operation.status == 'failed' &&
+                      !OutboxRepository.isConflict(operation))
+                    const Text(
+                      'Đơn bán âm không gửi lại từ đây. Máy chủ chưa có đơn thì '
+                      'bản ghi được giữ nguyên.',
+                    ),
                   const SizedBox(height: 8),
                   const Text(
                     'Đây là lệnh lưu trên thiết bị. Chưa được coi là hóa đơn '
@@ -330,8 +430,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             ),
           ),
           actions: [
-            if (OutboxRepository.canCancel(operation) &&
-                Get.isRegistered<AutoSyncCoordinator>())
+            if (OutboxRepository.canCancel(operation) && _canAct)
               TextButton(
                 onPressed: verifying
                     ? null
@@ -341,16 +440,28 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                       },
                 child: const Text('Bỏ giao dịch'),
               ),
-            if (operation.status == 'failed' &&
-                Get.isRegistered<AutoSyncCoordinator>())
+            if (_canSend(operation) &&
+                (command.negativeReason.trim().isEmpty))
               TextButton(
+                key: const ValueKey('send-offline-order'),
                 onPressed: verifying
                     ? null
                     : () {
                         Navigator.pop(ctx);
-                        _retry(operation.id);
+                        _retry(operation);
                       },
-                child: const Text('Xác minh và gửi lại'),
+                child: Text(_sendLabel(operation)),
+              ),
+            if (_canAct && _isOwner && ManualOutbox.canClose(operation))
+              TextButton(
+                key: const ValueKey('close-offline-order'),
+                onPressed: verifying
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _close(operation.id);
+                      },
+                child: const Text('Kết thúc đối chiếu'),
               ),
             if (operation.status == 'failed')
               OutlinedButton.icon(
@@ -402,6 +513,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                               message = 'Chưa xác minh được trên Firebase (mạng, quyền hoặc dữ liệu). Không gửi lại đơn.';
                             case ReconcileResult.unsupported:
                               message = 'Loại đơn chưa được hỗ trợ xác minh.';
+                            case ReconcileResult.conflict:
+                              message = 'Máy chủ có đơn cùng mã nhưng nội dung KHÁC. Giữ nguyên bản trên máy; cần đối chiếu.';
                           }
                         } catch (error) {
                           message = 'Không thể kiểm tra: $error';
@@ -486,7 +599,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             tooltip: 'Đồng bộ ngay',
             icon: const Icon(Icons.sync),
             onPressed: () async {
-              await Get.find<AutoSyncCoordinator>().checkNow();
+              await Get.find<AutoSyncCoordinator>().checkNow(manual: true);
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -569,9 +682,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Giao dịch hợp lệ tự đồng bộ khi có mạng và phiên đăng nhập hợp lệ.',
-                    style: TextStyle(color: Color(0xFF526780), fontSize: 13),
+                  Text(
+                    _manualOnly
+                        ? 'Bản này không tự gửi. Mở từng giao dịch để kiểm tra và gửi.'
+                        : 'Giao dịch hợp lệ tự đồng bộ khi có mạng và phiên đăng nhập hợp lệ.',
+                    style: const TextStyle(color: Color(0xFF526780), fontSize: 13),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -631,9 +746,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                     ],
                   ),
                   if (needsReviewCount > 0)
-                    const Text(
-                      'Lỗi mạng tạm thời sẽ được thử lại an toàn. Xung đột hoặc kết quả chưa rõ cần kiểm tra.',
-                      style: TextStyle(
+                    Text(
+                      _manualOnly
+                          ? 'Giao dịch cần kiểm tra không tự gửi lại.'
+                          : 'Lỗi mạng tạm thời được thử lại có giới hạn. Xung đột hoặc kết quả chưa rõ cần kiểm tra.',
+                      style: const TextStyle(
                         color: Color(0xFFB3261E),
                         fontWeight: FontWeight.w600,
                       ),
@@ -667,7 +784,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                             ),
                             subtitle: Text(
                               '${_date(operation.createdAt)} · Khách ${_customerName(command.customerId)}\n'
-                              '${command.lines.length} mặt hàng · ${_statusText(operation.status)}',
+                              '${command.lines.length} mặt hàng · ${_rowStatus(operation)}',
                             ),
                             isThreeLine: true,
                             trailing: Icon(
@@ -686,4 +803,81 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       },
     ),
   );
+}
+
+/// Cho xem điểm khác với máy chủ và bắt buộc ghi đã xử lý thế nào.
+class _CloseReviewDialog extends StatefulWidget {
+  const _CloseReviewDialog({required this.found});
+
+  final ReconciliationReview found;
+
+  @override
+  State<_CloseReviewDialog> createState() => _CloseReviewDialogState();
+}
+
+class _CloseReviewDialogState extends State<_CloseReviewDialog> {
+  final _reason = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final verification = widget.found.verification;
+    final order = verification.order!;
+    return AlertDialog(
+      title: const Text('Kết thúc đối chiếu'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Hóa đơn trên máy chủ: ${verification.orderId} · '
+                'tổng lúc lập ${NumberFormat.decimalPattern('vi_VN').format(order['total'] ?? 0)} đ',
+              ),
+              const SizedBox(height: 4),
+              const Text('Khác với bản trên máy:'),
+              for (final difference in widget.found.differences)
+                Text('• $difference'),
+              const SizedBox(height: 8),
+              const Text(
+                'Đóng không tạo hóa đơn, không đổi tồn kho hay tiền. Máy chủ ghi '
+                'một dòng nhật ký có lý do và nội dung trên máy. Phần hàng hoặc '
+                'tiền còn thiếu phải được xử lý riêng.',
+              ),
+              TextField(
+                key: const ValueKey('close-offline-reason'),
+                controller: _reason,
+                autofocus: true,
+                maxLength: 300,
+                minLines: 1,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Đã xử lý thế nào'),
+                onChanged: (_) => setState(() {}),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Quay lại'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-offline-close'),
+          onPressed: _reason.text.trim().length < ManualOutbox.minimumReason
+              ? null
+              : () => Navigator.pop(context, _reason.text.trim()),
+          child: const Text('Ghi nhật ký và đóng'),
+        ),
+      ],
+    );
+  }
 }

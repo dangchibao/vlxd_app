@@ -1,6 +1,24 @@
 # Tiến độ VLXD Hai Sóc – Bảy Hải
 
-Cập nhật: **03/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
+Cập nhật: **04/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
+
+## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
+
+- Đã đo Web/PWA, Super Admin và Windows bằng DEMO/Emulator và dữ liệu giả. Không sửa mã ứng dụng, không commit/deploy, không ghi production. Chưa thử thiết bị vật lý. Báo cáo, thứ tự sửa và bằng chứng ở `.qa/uiux-baseline/BAO_CAO_GIAI_DOAN_0.md` (ngoài Git). Chưa bắt đầu Giai đoạn 1; chờ phản biện và duyệt.
+- **N1 (bản vá riêng, P1–P4 + S1–S4 + đợt 2 + đợt chốt): checkpoint commit local ngày 04/12 trên nhánh `checkpoint/n1`; chưa push, chưa deploy, chưa nghiệm thu phát hành.** Chi tiết, bảng đối chiếu và giới hạn: `.qa/uiux-baseline/BAO_CAO_N1.md`, mục 13–15 (ngoài Git).
+  - **Nguyên nhân:** trên Web, FlutterFire bọc lỗi Dart trong `runTransaction` nên `catch` theo kiểu không bắt được; mọi nền tảng: đối chiếu chốt đơn chỉ theo requestId, kết quả chưa rõ không được ghi lại nên giỏ vẫn sửa và gửi được cùng mã, khôi phục nháp xóa nháp đã sửa.
+  - **P1–P4, S1–S4:** giữ lỗi gốc của giao dịch và đối chiếu biên nhận; so toàn bộ nội dung đã gửi ("Cần đối chiếu" nếu khác); ghi bản `unverified:` vào Outbox trước khi gửi và khóa riêng giỏ đó; khôi phục không xóa nháp.
+  - **Đợt 2:** gửi thủ công từng bản ghi ở mọi bản build (giữ requestId và nội dung, đọc máy chủ trước, có xác nhận); nhận ra giao dịch gốc sau giao hàng, hủy, trả toàn bộ, trả một phần; kiểm tra tự động giãn dần và có giới hạn; đăng xuất khi đang gửi không còn lỗi; bản `syncing` quá 3 phút được xét lại.
+  - **Đợt chốt:** "Kết thúc đối chiếu" chỉ dành cho chủ cửa hàng (kiểm tra ở xử lý, đọc lại hồ sơ trên máy chủ) và chỉ cho bản "Cần đối chiếu", tức máy chủ có hóa đơn cùng mã nhưng khác nội dung; bắt buộc lý do, ghi nhật ký, giữ lịch sử. Máy chủ không thấy đơn thì giữ bản ghi, kể cả đơn bán âm. Gửi lại bị từ chối sau một lượt chưa rõ kết quả không biến bản ghi thành bỏ được.
+  - **Bằng chứng 04/12:** đợt 2: analyze sạch, 535 test đạt (`n1-r2-final-suite.log`), Web release + Emulator (`r2-*-log.txt`). Sau đợt chốt: analyze sạch, 152 test liên quan đạt (`n1-final-focused.log`, `n1-final-focused2.log`), 3 ca Web + Emulator đạt (`n1-final-log.txt`: chủ đóng đối chiếu, nhân viên không đóng được, gửi tay đúng một lần). Không chạy lại toàn bộ suite, Rules test và Windows integration.
+  - **Bản ghi chưa có lối ra (chấp nhận giữ):** đơn bán âm chưa xác minh mà máy chủ không có; đơn gửi lại bị từ chối sau lượt chưa rõ; bản "Cần đối chiếu" do nhân viên bán hàng tạo (chủ chưa xem được bản của tài khoản khác trên cùng máy). Máy đó còn "giao dịch chưa xử lý": chặn sửa đơn vị và tự tạo mã NCC.
+  - **Cần duyệt riêng nếu muốn siết ở máy chủ:** Rules hiện cho mọi nhân sự hợp lệ tạo dòng `audit`, nên quyền "chỉ chủ" mới được kiểm ở ứng dụng. Chặn mã `reconcile-*` cho người không phải chủ cần đổi Rules; chưa đổi.
+  - **Giới hạn:** chưa thử thiết bị thật, tắt tiến trình thật, iOS/Android; bộ đếm kiểm tra tự động chỉ nằm trong bộ nhớ; ở bản tự đồng bộ, bản lỗi tạm thời được tự gửi lại mà bị từ chối vẫn bỏ được sau khi kiểm máy chủ (hành vi có từ trước; bản phát hành gửi thủ công không đi đường này).
+- **N4 — CHẶN PHÁT HÀNH PRODUCTION: nhập kho có công nợ NCC ghi trùng khi đóng hộp thoại sau kết quả chưa rõ rồi nhập lại** (ghi trực tiếp, mã phiếu mới; tái hiện 04/12 ở tầng dữ liệu: 2 lô, 2 công nợ 128.000 đ, 2 lần chi 50.000 đ). Có từ trước N1. Cảnh báo trong `UnconfirmedCommit` chỉ giảm rủi ro, không phải giải pháp. Chưa sửa; cần phương án riêng.
+  - **Chuyển sang đợt kiểm thử N4 và nghiệm thu hồi quy:** gửi tay phiếu nhập kho và phiếu thu nợ trên Web (hiện thu nợ mới qua unit test, nhập kho chưa có test gửi tay riêng).
+- **Windows integration chưa ổn định — phải xác minh dứt điểm TRƯỚC nghiệm thu phát hành:** `integration_test/firebase_sync_test.dart` hỏng 3 lượt liên tiếp ngày 04/12 (`deadline-exceeded` khi đọc dữ liệu); bản sao tạm chỉ đổi tên hai ứng dụng Firebase phụ đạt 2/2 (`n1-r2-windows-it-4.log`). Nghi bộ đệm Firestore trên máy của `emulator-second`/`admin-reconnect` còn từ Emulator cũ, có thể cũng là lý do lượt hỏng ghi trước đó; chưa chứng minh. Chưa sửa test, chưa xóa bộ đệm; không coi Windows integration là đã đạt.
+- **Phát hiện ngoài phạm vi, chưa sửa:** thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; phiếu tạm lập lúc đó chỉ gửi ở lượt đồng bộ sau; `accounts.dart` tự gọi `runTransaction`; `main.dart` đặt mặc định `AUTO_SYNC_OUTBOX`/`ALLOW_PRODUCTION_AUTO_SYNC` = true (script build gửi thủ công truyền false); dòng chữ "tự đồng bộ" vẫn hiện trên bản gửi thủ công.
+- Vấn đề UI chính: Công nợ khách khuất cột Còn nợ (cả Windows tối đa); Bán hàng không thấy sản phẩm ở zoom 200%; Windows ở cỡ tối thiểu chuyển sang giao diện điện thoại; bảng Hóa đơn và Super Admin khuất cột ở màn hẹp.
 
 ## Phát hành chính thức 1.0.18+19 — 03/12/2026
 

@@ -7,6 +7,8 @@ import 'package:vlxd_app/data/sync/offline_checkout_command.dart';
 import 'package:vlxd_app/data/sync/outbox_reconciler.dart';
 import 'package:vlxd_app/data/sync/outbox_repository.dart';
 
+import 'confirmed_order.dart';
+
 void main() {
   late AppDatabase db;
   late OutboxRepository outbox;
@@ -62,10 +64,7 @@ void main() {
         verifyCount++;
         expect(requestId, 'request-001');
 
-        return const RequestVerification(
-          status: RequestVerificationStatus.confirmed,
-          orderId: 'DH-1',
-        );
+        return confirmedFor(outbox, requestId);
       },
     );
 

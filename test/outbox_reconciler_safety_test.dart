@@ -7,6 +7,8 @@ import 'package:vlxd_app/data/sync/offline_checkout_command.dart';
 import 'package:vlxd_app/data/sync/outbox_reconciler.dart';
 import 'package:vlxd_app/data/sync/outbox_repository.dart';
 
+import 'confirmed_order.dart';
+
 void main() {
   late AppDatabase db;
   late OutboxRepository outbox;
@@ -56,10 +58,7 @@ void main() {
       final r = reconciler((id) async {
         calls++;
         expect(id, 'reconcile-test-001');
-        return const RequestVerification(
-          status: RequestVerificationStatus.confirmed,
-          orderId: 'ORDER-001',
-        );
+        return confirmedFor(outbox, id, orderId: 'ORDER-001');
       });
 
       expect(
@@ -132,10 +131,7 @@ void main() {
     await addCheckout();
     await outbox.markFailed('reconcile-test-001', 'Mất kết nối');
     final r = reconciler(
-      (_) async => const RequestVerification(
-        status: RequestVerificationStatus.confirmed,
-        orderId: 'ORDER-001',
-      ),
+      (id) => confirmedFor(outbox, id, orderId: 'ORDER-001'),
     );
 
     expect(await r.reconcile('reconcile-test-001'), ReconcileResult.confirmed);

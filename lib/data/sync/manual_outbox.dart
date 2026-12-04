@@ -1,0 +1,272 @@
+import '../../controllers/shop_controller.dart';
+import '../../domain/shop.dart';
+import '../local/app_database.dart';
+import 'checkout_content.dart';
+import 'firebase_request_verifier.dart';
+import 'offline_book_operation.dart';
+import 'offline_checkout_command.dart';
+import 'offline_checkout_preflight.dart';
+import 'outbox_reconciler.dart';
+import 'outbox_repository.dart';
+import 'sync_engine.dart';
+
+/// What the server holds for a record that cannot simply be sent again.
+typedef ReconciliationReview = ({
+  RequestVerification verification,
+  List<String> differences,
+});
+
+/// The actions a person takes on one Outbox record. Registered in every build,
+/// including those that never send on their own: nothing here runs unless the
+/// person asked for that record.
+class ManualOutbox {
+  ManualOutbox({
+    required this.shop,
+    required this.outbox,
+    required this.reconciler,
+    required this.engine,
+    required this.currentUid,
+    required this.readServerActor,
+    this.canSync,
+  });
+
+  final ShopController shop;
+  final OutboxRepository outbox;
+  final OutboxReconciler reconciler;
+  final SyncEngine engine;
+  final String? Function() currentUid;
+
+  /// The account's profile as the server holds it now.
+  final Future<Actor> Function(String uid) readServerActor;
+  final bool Function()? canSync;
+
+  static const minimumReason = 10;
+
+  /// Closing needs evidence: the server was found holding a different invoice
+  /// under this request ID. Absence alone is never enough.
+  static bool canClose(PendingOperation row) =>
+      row.operationType == 'checkout.v1' && OutboxRepository.isConflict(row);
+
+  static void _requireOwner(Actor? actor) {
+    if (actor?.canAdmin != true) {
+      throw StateError('Chỉ chủ cửa hàng được kết thúc đối chiếu.');
+    }
+  }
+
+  /// Rows left `syncing` by a closed app or tab become reviewable again. Recent
+  /// claims are left alone: another tab may still be sending them.
+  Future<void> recoverInterrupted() async {
+    await outbox.quarantineInterrupted(staleAfter: const Duration(minutes: 3));
+  }
+
+  /// Sends the stored content under its original request ID, after the server
+  /// has answered that it holds nothing for it.
+  Future<String> send(String id) async {
+    final uid = _session();
+    final row = await _owned(id, uid);
+    if (!['pending', 'failed'].contains(row.status)) {
+      throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+    }
+    try {
+      final found = await reconciler.reconcile(id);
+      switch (found) {
+        case ReconcileResult.confirmed:
+          return 'Máy chủ đã có giao dịch này. Không gửi thêm.';
+        case ReconcileResult.conflict:
+          throw StateError(
+            'Máy chủ có đơn cùng mã nhưng nội dung khác. '
+            'Giữ nguyên bản ghi, không gửi; cần đối chiếu.',
+          );
+        case ReconcileResult.notFound:
+          break;
+        case ReconcileResult.uncertain:
+        case ReconcileResult.unsupported:
+          throw StateError(
+            'Chưa xác minh được trên máy chủ. Hãy thử lại khi có mạng.',
+          );
+      }
+
+      final current = await _owned(id, uid);
+      _checkSendable(current);
+      _session(expected: uid);
+      switch (await engine.sendReviewed(current)) {
+        case SyncAttemptResult.synced:
+          return 'Đã gửi và máy chủ đã xác nhận.';
+        case SyncAttemptResult.busy:
+          throw StateError('Đang gửi giao dịch khác. Thử lại sau ít giây.');
+        case SyncAttemptResult.idle:
+          throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+        case SyncAttemptResult.failed:
+          final after = await outbox.getById(id);
+          if (after?.status == 'synced') return 'Máy chủ đã xác nhận.';
+          throw StateError(
+            'Chưa gửi được, bản ghi được giữ nguyên. '
+            '${_detail(after?.lastError)}',
+          );
+      }
+    } finally {
+      shop.noteOutboxChanged();
+    }
+  }
+
+  /// Drops a record that was never sent, or that the server refused and does not
+  /// hold. It stays in the device history.
+  Future<void> cancel(String id) async {
+    final uid = _session();
+    final row = await _owned(id, uid);
+    if (!OutboxRepository.canCancel(row)) {
+      throw StateError('Giao dịch đã thay đổi hoặc chưa thể bỏ an toàn.');
+    }
+    if (row.attempts > 0 &&
+        await reconciler.reconcile(id) != ReconcileResult.notFound) {
+      throw StateError('Chưa xác minh được giao dịch vắng mặt trên máy chủ.');
+    }
+    _session(expected: uid);
+    if (!await outbox.cancelReviewed(row)) {
+      throw StateError('Giao dịch hoặc phiên đăng nhập đã thay đổi.');
+    }
+    shop.noteOutboxChanged();
+  }
+
+  /// Reads the server for the comparison shown before closing a record.
+  Future<ReconciliationReview> review(String id) async {
+    final row = await _owned(id, _session());
+    final verification = await reconciler.verifyOperation(row);
+    final order = verification.order;
+    return (
+      verification: verification,
+      differences: order == null
+          ? const <String>[]
+          : checkoutDifferences(
+                  OfflineCheckoutCommand.decode(row.payloadJson),
+                  order,
+                ) ??
+                const <String>[],
+    );
+  }
+
+  /// Closes a conflicting record after the owner compared it with the server.
+  /// The server must first accept an audit entry with the reason and the device content. That
+  /// commit also advances the store revision, so an earlier send of this record
+  /// that is still travelling can no longer be applied.
+  Future<String> close(String id, String reason) async {
+    final uid = _session();
+    _requireOwner(shop.actor);
+    final note = reason.trim();
+    if (note.length < minimumReason) {
+      throw ArgumentError('Ghi rõ đã xử lý thế nào (ít nhất $minimumReason ký tự).');
+    }
+    final row = await _owned(id, uid);
+    if (!canClose(row)) {
+      throw StateError('Giao dịch này không được đóng bằng đối chiếu.');
+    }
+    final command = OfflineCheckoutCommand.decode(row.payloadJson);
+    final found = await reconciler.verifyOperation(row);
+    switch (found.status) {
+      case RequestVerificationStatus.confirmed:
+        if (await reconciler.reconcile(id) != ReconcileResult.confirmed) {
+          throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+        }
+        shop.noteOutboxChanged();
+        return 'Nội dung khớp với máy chủ. Đã xác nhận, không cần đóng.';
+      case RequestVerificationStatus.conflict:
+        break;
+      case RequestVerificationStatus.notFound:
+        throw StateError(
+          'Máy chủ chưa có đơn này. Chưa đủ căn cứ để đóng, bản ghi được giữ nguyên.',
+        );
+      case RequestVerificationStatus.uncertain:
+        throw StateError(
+          'Chưa đọc được dữ liệu trên máy chủ. Hãy thử lại khi có mạng.',
+        );
+    }
+    _requireOwner(await readServerActor(uid));
+    _session(expected: uid);
+    await shop.change(
+      (data, actor) => recordReconciliation(data, actor, command, reason: note),
+    );
+    if (!await outbox.closeReconciled(
+      row,
+      '${DateTime.now().toUtc().toIso8601String()} $note',
+    )) {
+      throw StateError(
+        'Máy chủ đã ghi nhật ký nhưng bản trên máy vừa đổi. Mở lại và kiểm tra.',
+      );
+    }
+    shop.noteOutboxChanged();
+    return 'Đã ghi nhật ký đối chiếu và đóng bản ghi. Nội dung vẫn lưu trên máy.';
+  }
+
+  /// Adds the audit entry for [command] once. Changes no money, stock or invoice.
+  static void recordReconciliation(
+    ShopData data,
+    Actor actor,
+    OfflineCheckoutCommand command, {
+    required String reason,
+  }) {
+    _requireOwner(actor);
+    if (actor.id != command.actorId) {
+      throw StateError('Tài khoản đăng nhập không khớp người tạo đơn.');
+    }
+    final marker = 'reconcile-${command.requestId}';
+    if (data.audit.any((row) => row['id'] == marker)) return;
+    final order = data.orders
+        .where((o) => o['requestId'] == command.requestId)
+        .firstOrNull;
+    if (order == null) {
+      throw StateError('Hóa đơn trên máy chủ vừa thay đổi. Kiểm tra lại.');
+    }
+    data.audit.insert(0, {
+      'id': marker,
+      'actor': actor.id,
+      if (actor.displayName?.trim().isNotEmpty == true)
+        'actorName': actor.displayName!.trim(),
+      'action': 'Đối chiếu đơn offline',
+      'target': '${order['id']}',
+      'detail': 'Lý do: $reason. Bản trên máy (không ghi vào sổ): '
+          '${command.encode()}',
+      'at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  String _session({String? expected}) {
+    final uid = currentUid();
+    if (uid == null ||
+        shop.actor?.id != uid ||
+        (expected != null && expected != uid) ||
+        !(canSync?.call() ?? true)) {
+      throw StateError('Phiên đăng nhập chưa sẵn sàng hoặc đã thay đổi.');
+    }
+    return uid;
+  }
+
+  Future<PendingOperation> _owned(String id, String uid) async {
+    if (shop.isSendingCheckout(id)) {
+      throw StateError('Đơn đang được gửi. Chờ kết quả rồi kiểm tra lại.');
+    }
+    final row = await outbox.getById(id);
+    if (row == null || offlineOperationOwner(row) != uid) {
+      throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+    }
+    return row;
+  }
+
+  void _checkSendable(PendingOperation row) {
+    if (OfflineBookOperation.supports(row.operationType)) return;
+    if (row.operationType != 'checkout.v1') {
+      throw StateError('Loại giao dịch chưa được hỗ trợ.');
+    }
+    final command = OfflineCheckoutCommand.decode(row.payloadJson);
+    if (command.negativeReason.trim().isNotEmpty) {
+      throw StateError('Đơn có yêu cầu bán âm cần đối chiếu với chủ cửa hàng.');
+    }
+    final invalid = OfflineCheckoutPreflight.invalidReason(command);
+    if (invalid != null) throw StateError('Không gửi được đơn này: $invalid');
+  }
+
+  static String _detail(String? lastError) {
+    if (lastError == null) return '';
+    final split = lastError.indexOf(': ');
+    return split < 0 ? lastError : lastError.substring(split + 2);
+  }
+}

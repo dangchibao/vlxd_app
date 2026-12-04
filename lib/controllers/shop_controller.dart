@@ -10,6 +10,7 @@ import '../data/firestore_repository.dart';
 import '../data/store_connection.dart';
 import '../data/local/cart_draft_repository.dart';
 import '../data/local/shop_snapshot_cache.dart';
+import '../data/sync/checkout_content.dart';
 import '../data/sync/offline_checkout_command.dart';
 import '../data/sync/offline_book_operation.dart';
 import '../data/sync/outbox_repository.dart';
@@ -18,6 +19,37 @@ import '../domain/business_ledger.dart';
 import '../domain/unit_rules.dart';
 import '../domain/purchase_history.dart';
 import '../domain/product_discovery.dart';
+
+/// A checkout request ID already became a saved order whose contents differ
+/// from the cart being submitted. The cart is kept under a new request ID.
+class CheckoutAlreadySaved extends StateError {
+  CheckoutAlreadySaved(this.orderId, super.message);
+  final String orderId;
+}
+
+/// An online checkout whose result is unknown. Its content is kept in the
+/// Outbox and the cart is locked under the same request ID.
+class CheckoutUnverified extends StateError {
+  CheckoutUnverified(this.requestId)
+    : super(
+        'Chưa xác minh được đơn này trên máy chủ, có thể đã lưu. Nội dung đã '
+        'gửi được giữ trong "Trạng thái đồng bộ" và giỏ được khóa. Không bán '
+        'lại đơn này khi chưa kiểm tra; có thể bấm "Tạo đơn mới" để bán cho '
+        'khách tiếp theo.',
+      );
+  final String requestId;
+}
+
+/// The commit succeeded but another session is active by now.
+class SessionChangedAfterCommit extends StateError {
+  SessionChangedAfterCommit()
+    : super('Phiên đăng nhập đã thay đổi. Hãy kiểm tra lại lịch sử giao dịch.');
+}
+
+String _groupDigits(Object? value) => '$value'.replaceAllMapped(
+  RegExp(r'\B(?=(\d{3})+(?!\d))'),
+  (_) => '.',
+);
 
 class ShopController extends GetxController {
   final ShopRepository repository;
@@ -222,9 +254,11 @@ class ShopController extends GetxController {
       throw const FormatException('Giỏ nháp không có dữ liệu hợp lệ.');
     }
     if (await _checkoutOutbox?.getById(id) != null) {
-      // Đã lưu thành đơn: không được phục hồi như một giỏ chưa bán.
+      // Đã nằm trong Outbox: không được phục hồi như một giỏ chưa bán.
       return false;
     }
+    // Máy chủ đã có đơn cùng mã. Khôi phục không bao giờ xóa nháp.
+    final saved = data.orders.where((o) => o['requestId'] == id).firstOrNull;
     final recovered = <CartLine>[];
     for (final entry in storedLines) {
       if (entry is! Map ||
@@ -280,9 +314,18 @@ class ShopController extends GetxController {
         )) {
       throw StateError('Khách hàng trong giỏ nháp không còn trong danh sách.');
     }
+    if (saved != null &&
+        saved['customerId'] == recoveredCustomer &&
+        ShopData.sameLines(saved, recovered)) {
+      throw StateError(
+        'Giỏ nháp này trùng đơn ${saved['id']} đã lưu. Kiểm tra đơn trong '
+        'Hóa đơn; không khôi phục để tránh bán trùng. Nháp vẫn được giữ.',
+      );
+    }
     _internalCartMutation = true;
     try {
-      _requestId = id;
+      // Nháp khác đơn đã lưu: giữ nội dung dưới mã giao dịch mới.
+      _requestId = saved == null ? id : const Uuid().v4();
       cart.addAll(recovered);
       draftCustomerId = recoveredCustomer;
       draftShippingText = shippingText is String ? shippingText : '0';
@@ -294,13 +337,54 @@ class ShopController extends GetxController {
     } finally {
       _internalCartMutation = false;
     }
+    if (saved != null) {
+      _cartChanged();
+      update();
+      throw StateError(
+        'Đã khôi phục giỏ nháp, nhưng lần chốt trước của giỏ này đã lưu đơn '
+        '${saved['id']} với nội dung khác. Đối chiếu ${saved['id']} trong Hóa '
+        'đơn và bỏ phần đã bán trước khi chốt.',
+      );
+    }
     update();
     return true;
   }
 
-  bool _checkoutGuardRunning = false;
+  /// Owners of the checkout guard and of [busy]. Only the owner may release
+  /// them, so a call left over from an earlier session cannot unlock this one.
+  Object? _checkoutGuard;
+  Object? _busyOwner;
+  bool get _checkoutGuardRunning => _checkoutGuard != null;
   bool _cartWriteLocked = false;
   bool _internalCartMutation = false;
+  final _sending = <String>{};
+
+  /// Whether this request ID is being sent online right now. Survives logout:
+  /// the request is still travelling.
+  bool isSendingCheckout(String id) => _sending.contains(id);
+
+  Object _takeBusy() {
+    busy = true;
+    return _busyOwner = Object();
+  }
+
+  void _releaseBusy(Object owner) {
+    if (!identical(_busyOwner, owner)) return;
+    _busyOwner = null;
+    busy = false;
+  }
+
+  void _releaseCheckoutGuard(Object owner) {
+    if (identical(_checkoutGuard, owner)) _checkoutGuard = null;
+  }
+
+  /// Bumped when the Outbox record of a cart changes, to refresh cached reads.
+  int outboxStamp = 0;
+
+  void noteOutboxChanged() {
+    outboxStamp++;
+    update();
+  }
 
   bool get cartEditingLocked =>
       isLive && (_cartWriteLocked || _checkoutGuardRunning);
@@ -541,12 +625,17 @@ class ShopController extends GetxController {
     showingOfflineSnapshot = false;
     snapshotAt = null;
     lastServerSyncAt = null;
+    // A write still travelling keeps its own Outbox record under the account
+    // that sent it; it no longer holds anything of this controller.
+    _checkoutGuard = null;
+    _busyOwner = null;
+    busy = false;
     _clearCartInternally();
     _cartWriteLocked = false;
     _resetDraftForm();
 
     page = 0;
-    requestId = const Uuid().v4();
+    _requestId = const Uuid().v4();
 
     syncing = false;
     syncError = null;
@@ -662,7 +751,7 @@ class ShopController extends GetxController {
 
     final generation = _session;
 
-    busy = true;
+    final writing = _takeBusy();
     update();
 
     try {
@@ -672,10 +761,7 @@ class ShopController extends GetxController {
             : await live.transact(operation, current);
 
         if (generation != _session) {
-          throw StateError(
-            'Phiên đăng nhập đã thay đổi. '
-            'Hãy kiểm tra lại lịch sử giao dịch.',
-          );
+          throw SessionChangedAfterCommit();
         }
 
         data = commit.data;
@@ -690,7 +776,7 @@ class ShopController extends GetxController {
         return result;
       }
     } finally {
-      busy = false;
+      _releaseBusy(writing);
       update();
       _scheduleCatalogSupplierCodes();
       _drainServerRefresh();
@@ -1106,7 +1192,7 @@ class ShopController extends GetxController {
     final generation = _session;
     final currentActorId = actor!.id;
     _cartWriteLocked = true;
-    busy = true;
+    final writing = _takeBusy();
     update();
 
     try {
@@ -1123,7 +1209,7 @@ class ShopController extends GetxController {
       // Đã lưu thành Outbox: nháp không còn là đơn đang nhập dở.
       // Lỗi xóa nháp không được coi là lỗi ghi Outbox để tránh gửi trùng.
       try {
-        await _drafts?.delete(currentActorId);
+        await _drafts?.deleteIfRequest(currentActorId, command.requestId);
       } catch (_) {}
       return command.requestId;
     } catch (_) {
@@ -1140,7 +1226,7 @@ class ShopController extends GetxController {
       }
       rethrow;
     } finally {
-      busy = false;
+      _releaseBusy(writing);
       update();
     }
   }
@@ -1170,8 +1256,8 @@ class ShopController extends GetxController {
     final oldRequestId = requestId;
     final oldActorId = actor!.id;
     final generation = _session;
-    _checkoutGuardRunning = true;
-    busy = true;
+    final guard = _checkoutGuard = Object();
+    final writing = _takeBusy();
     update();
     try {
       final saved = await outbox.getById(oldRequestId);
@@ -1215,11 +1301,11 @@ class ShopController extends GetxController {
       _cartWriteLocked = false;
       _resetDraftForm();
       try {
-        await _drafts?.delete(oldActorId);
+        await _drafts?.deleteIfRequest(oldActorId, oldRequestId);
       } catch (_) {}
     } finally {
-      _checkoutGuardRunning = false;
-      busy = false;
+      _releaseCheckoutGuard(guard);
+      _releaseBusy(writing);
       update();
     }
   }
@@ -1241,9 +1327,10 @@ class ShopController extends GetxController {
       throw StateError('Giao dịch đang xử lý hoặc đã được lưu vào Outbox.');
     }
 
-    _checkoutGuardRunning = true;
+    final guard = _checkoutGuard = Object();
     try {
       final id = requestId;
+      final generation = _session;
 
       // Không cho lệnh đã được ghi vào Outbox đi qua checkout online.
       // Với Live phải có Outbox để xác minh; Demo không cần.
@@ -1265,52 +1352,146 @@ class ShopController extends GetxController {
         }
       }
 
+      final current = actor;
+      if (current == null || generation != _session) {
+        throw StateError('Bạn chưa đăng nhập.');
+      }
       final lines = List<CartLine>.from(cart);
-      final quoted = {
-        for (final line in lines)
-          line.productId: (
-            price: data.product(line.productId).price,
-            ratio: data.product(line.productId).ratio,
-          ),
-      };
+      final sent = OfflineCheckoutCommand(
+        adminEpoch: data.adminEpoch,
+        requestId: id,
+        actorId: current.id,
+        customerId: customerId,
+        lines: [
+          for (final line in lines)
+            OfflineCheckoutLine(
+              productId: line.productId,
+              area: line.area,
+              note: line.note,
+              saleUnit: line.saleUnit,
+              saleQuantity: line.saleQuantity,
+              quotedPrice: data.product(line.productId).price,
+              quotedRatio: data.product(line.productId).ratio,
+            ),
+        ],
+        paid: paid,
+        paymentMethod: paymentMethod,
+        ship: ship,
+        discount: discount,
+        hold: hold,
+        negativeReason: negativeReason,
+        createdAt: DateTime.now().toUtc(),
+      );
 
-      final result = await change((d, a) {
-        if (!d.orders.any((order) => order['requestId'] == id)) {
-          for (final entry in quoted.entries) {
-            final product = d.product(entry.key);
-            if (product.price != entry.value.price ||
-                product.ratio != entry.value.ratio) {
-              throw StateError(
-                'Giá hoặc quy đổi vừa thay đổi. '
-                'Kiểm tra lại giỏ hàng trước khi xác nhận.',
-              );
+      // Ghi bền nội dung TRƯỚC khi gửi: ứng dụng tắt hoặc mất phản hồi ở bất
+      // kỳ bước nào cũng còn bản để đối chiếu, và mã này không được dùng lại.
+      final journal = isLive ? _checkoutOutbox : null;
+      if (journal != null) _sending.add(id);
+
+      final Json result;
+      try {
+        await journal?.journalOnlineCheckout(sent);
+        if (generation != _session) {
+          throw StateError('Phiên đăng nhập đã thay đổi. Chưa gửi đơn.');
+        }
+        result = await change((d, a) {
+          final earlier =
+              d.orders.where((order) => order['requestId'] == id).firstOrNull;
+          if (earlier != null && matchesSentCheckout(sent, earlier) != true) {
+            throw CheckoutAlreadySaved(
+              '${earlier['id']}',
+              'Lần bấm trước đã lưu đơn ${earlier['id']} '
+              '(tổng ${_groupDigits(earlier['total'])} đ) nhưng giỏ hiện tại khác đơn đó, '
+              'nên chưa chốt giỏ này. Kiểm tra ${earlier['id']} trong Hóa đơn; '
+              'nếu vẫn cần bán giỏ này, bấm Chốt đơn lại để tạo đơn mới.',
+            );
+          }
+          if (earlier == null) {
+            for (final line in sent.lines) {
+              final product = d.product(line.productId);
+              if (product.price != line.quotedPrice ||
+                  product.ratio != line.quotedRatio) {
+                throw StateError(
+                  'Giá hoặc quy đổi vừa thay đổi. '
+                  'Kiểm tra lại giỏ hàng trước khi xác nhận.',
+                );
+              }
             }
           }
+          return d.checkout(
+            requestId: id,
+            lines: lines,
+            customerId: customerId,
+            paid: paid,
+            paymentMethod: paymentMethod,
+            ship: ship,
+            discount: discount,
+            hold: hold,
+            actor: a,
+            negativeReason: negativeReason,
+          );
+        });
+      } catch (error) {
+        // Chỉ hai trường hợp này máy chủ có thể đã ghi. Mọi lỗi khác, kho dữ
+        // liệu bảo đảm chưa ghi, nên bỏ bản ghi trước khi gửi.
+        final maybeSaved =
+            error is UnconfirmedCommit || error is SessionChangedAfterCommit;
+        var kept = false;
+        if (journal != null) {
+          kept = maybeSaved || !await _discardCheckoutJournal(journal, sent);
+          outboxStamp++;
         }
-        return d.checkout(
-          requestId: id,
-          lines: lines,
-          customerId: customerId,
-          paid: paid,
-      paymentMethod: paymentMethod,
-          ship: ship,
-          discount: discount,
-          hold: hold,
-          actor: a,
-          negativeReason: negativeReason,
-        );
-      });
+        // After a logout the cart has another ID and is not touched.
+        final sameCart = actor?.id == current.id && requestId == id;
+        if (kept && sameCart) {
+          _cartWriteLocked = true;
+        }
+        if (!kept && error is CheckoutAlreadySaved && sameCart) {
+          // The old request ID is spent on the saved order. Keep the cart under
+          // a new ID; the user decides whether to submit it again.
+          _requestId = const Uuid().v4();
+          _releaseCheckoutGuard(guard);
+          _cartChanged();
+        }
+        update();
+        if (kept && error is UnconfirmedCommit) {
+          throw CheckoutUnverified(id);
+        }
+        rethrow;
+      } finally {
+        _sending.remove(id);
+      }
 
-      _clearCartInternally();
-      _requestId = const Uuid().v4();
-      _resetDraftForm();
+      if (actor?.id == current.id && requestId == id) {
+        _clearCartInternally();
+        _requestId = const Uuid().v4();
+        _resetDraftForm();
+      }
       try {
-        if (actor != null) await _drafts?.delete(actor!.id);
-      } catch (_) {}
+        await _drafts?.deleteIfRequest(current.id, id);
+        await journal?.discardOnlineCheckout(sent);
+      } catch (_) {
+        // Không xóa được nháp: giữ bản đã xác nhận để nháp không bị bán lại.
+        try {
+          await journal?.markSynced(id);
+        } catch (_) {}
+      }
+      if (journal != null) outboxStamp++;
       update();
       return result;
     } finally {
-      _checkoutGuardRunning = false;
+      _releaseCheckoutGuard(guard);
+    }
+  }
+
+  Future<bool> _discardCheckoutJournal(
+    OutboxRepository journal,
+    OfflineCheckoutCommand sent,
+  ) async {
+    try {
+      return await journal.discardOnlineCheckout(sent);
+    } catch (_) {
+      return false;
     }
   }
 
