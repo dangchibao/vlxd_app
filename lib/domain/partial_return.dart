@@ -64,7 +64,9 @@ class PartialReturn {
     o['refund']=(original['refund'] as int? ?? 0)+refund;
     return(order:o,allocations:allocations,refund:refund,credit:credit);
   }
-  static void commit(ShopData d,Actor a,{required String id,required Json expected,required int index,required int quantity,required String reason,required bool cashReturned,required String method}) {
+  static void commit(ShopData d,Actor a,{required String id,required Json expected,required int index,required int quantity,required String reason,required bool cashReturned,required String method,String? date}) {
+    // A stored slip keeps the day it was made when it is sent later.
+    final day = date ?? BusinessLedger.today();
     a.requireAdmin();if(reason.trim().length<5)throw ArgumentError('Nhập lý do ít nhất 5 ký tự.');
     final o=d.orders.firstWhere((o)=>o['id']==expected['id']);
     if(jsonEncode(o)!=jsonEncode(expected))throw StateError('Đơn đã thay đổi. Mở lại.');
@@ -88,10 +90,10 @@ class PartialReturn {
     lots.add((lot:lot,qty:allocation['area'] as int));}
     final customer='${o['customerId']??''}';if(customer.isNotEmpty){final b=d.customerBook(customer);final received=b.received+ShopData.settledAmount(result.order)-ShopData.settledAmount(o);final total=b.receivable-result.credit;if(received<0||received>total||total<0)throw StateError('Cần đối chiếu công nợ trước.');}
     final at=DateTime.now().toUtc().toIso8601String();
-    BusinessLedger.add(d,a,id:id,kind:'partialReturn',ref:'${o['id']}',label:'Trả một phần ${o['id']}',amount:result.credit,method:result.refund>0?method:'none',note:jsonEncode({'reason':reason,'original':o,'credit':result.credit,'refund':result.refund,'quantity':quantity,'lineIndex':index}),date:BusinessLedger.today());
+    BusinessLedger.add(d,a,id:id,kind:'partialReturn',ref:'${o['id']}',label:'Trả một phần ${o['id']}',amount:result.credit,method:result.refund>0?method:'none',note:jsonEncode({'reason':reason,'original':o,'credit':result.credit,'refund':result.refund,'quantity':quantity,'lineIndex':index}),date:day);
     for(var i=0;i<lots.length;i++){final l=lots[i];l.lot['area']=(l.lot['area'] as int)+l.qty;l.lot['hiddenFromInventory']=false;d.stockMoves.insert(0,{'id':'$id-$i','product':p.code,'productId':p.id,'lot':l.lot['id'],'area':l.qty,'type':'Trả một phần','orderId':o['id'],'actor':a.id,'at':at});}
     o.clear();o.addAll(result.order);o['lastPartialReturnId']=id;
     if(result.refund>0)o['refundMethod']=method=='cash'?'Tiền mặt':'Chuyển khoản';
-    d.log(a,'Trả một phần','${o['id']}','Giảm ${result.credit} đ; hoàn ${result.refund} đ; $reason',refundVoucher:result.refund>0?{'amount':result.refund,'date':BusinessLedger.today(),'method':o['refundMethod'],'beneficiary':o['customerName']??'Khách lẻ'}:null);
+    d.log(a,'Trả một phần','${o['id']}','Giảm ${result.credit} đ; hoàn ${result.refund} đ; $reason',refundVoucher:result.refund>0?{'amount':result.refund,'date':day,'method':o['refundMethod'],'beneficiary':o['customerName']??'Khách lẻ'}:null);
   }
 }

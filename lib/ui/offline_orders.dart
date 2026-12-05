@@ -132,6 +132,15 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   }
 
   String _sendNote(PendingOperation row) {
+    if (OfflineBookOperation.isReturnType(row.operationType)) {
+      final command = OfflineBookOperation.decode(row);
+      return 'Phiếu trả ${_slipCode(command)} được gửi đúng nội dung đã lưu: giữ '
+          'mã, số lượng, tiền và ngày ${_isoDay(command.slip!.date)}. Máy chủ '
+          'được kiểm tra trước: nếu đã có thì không ghi thêm. Không ghi nếu đơn '
+          'hoặc phiếu nhập, công nợ, lô hàng hay quỹ liên quan đã đổi sau khi '
+          'lập phiếu.\n\nKhông gửi nếu lượt trả này đã được ghi tay, kể cả trên '
+          'máy khác.';
+    }
     if (row.operationType == OfflineBookOperation.money) {
       final command = OfflineBookOperation.decode(row);
       return 'Chứng từ ${_slipCode(command)} được gửi đúng nội dung đã lưu: giữ '
@@ -247,7 +256,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             'không khóa. Nếu chưa có, máy chủ ghi một dòng nhật ký chiếm mã '
             '$noun: $noun này không bao giờ ghi được nữa, kể cả yêu cầu đang '
             'đến muộn.\n\n'
-            '${command.isMoney ? 'Khóa mã không đổi quỹ, công nợ hay lương. Nếu khoản tiền đã thực hiện, hãy lập chứng từ mới sau khi khóa.' : 'Khóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng đã về, hãy lập phiếu nhập mới sau khi khóa.'}',
+            '${command.isMoney
+                ? 'Khóa mã không đổi quỹ, công nợ hay lương. Nếu khoản tiền đã thực hiện, hãy lập chứng từ mới sau khi khóa.'
+                : command.isReturn
+                ? 'Khóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng hoặc tiền đã chuyển thật, hãy lập phiếu trả mới sau khi khóa.'
+                : 'Khóa mã không đổi tồn kho, công nợ hay quỹ. Nếu hàng đã về, hãy lập phiếu nhập mới sau khi khóa.'}',
           ),
         ],
       ),
@@ -262,7 +275,27 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
 
   String _slipCode(OfflineBookOperation command) => command.isMoney
       ? moneyVoucherCode(command.entry!.kind, command.id)
+      : command.isReturn
+      ? moneyVoucherCode(command.slip!.kind, command.id)
       : _receiptCode(command);
+
+  /// What was stored on this device for a goods return.
+  List<String> _returnLines(OfflineBookOperation command) {
+    final slip = command.slip!;
+    return [
+      'Loại: ${command.label}',
+      slip.isSupplier
+          ? 'Nhà cung cấp: ${slip.label}'
+          : 'Đơn: ${slip.ref} · dòng hàng ${slip.lineIndex! + 1}',
+      'Số lượng trả: ${NumberFormat('#,##0.####', 'vi_VN').format(slip.quantity / 10000)}',
+      '${slip.isSupplier ? 'Giảm nợ nhà cung cấp' : 'Giảm giá trị đơn'}: ${_money(slip.credit)}',
+      '${slip.isSupplier ? 'Tiền đã nhận lại' : 'Tiền đã hoàn khách'}: ${_money(slip.refund)}'
+          '${slip.refund > 0 ? ' (${_fundName(slip.method)})' : ''}',
+      'Ngày chứng từ: ${_isoDay(slip.date)}',
+      'Lý do: ${slip.reason.trim()}',
+      'Lập lúc: ${_date(slip.createdAt)}',
+    ];
+  }
 
   String _fundName(String method) =>
       method == 'bank' ? 'Ngân hàng' : 'Tiền mặt';
@@ -298,7 +331,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     ];
   }
 
-  String _unverifiedWarning(OfflineBookOperation command) => !command.isMoney
+  String _unverifiedWarning(OfflineBookOperation command) => command.isReturn
+      ? 'CHƯA XÁC MINH: máy chủ có thể đã ghi phiếu trả này. Không lập lại và '
+            'không hoàn tiền hay xuất hàng lần nữa. Hãy kiểm tra trước, rồi gửi '
+            'lại đúng phiếu này hoặc để chủ cửa hàng khóa mã.'
+      : !command.isMoney
       ? 'CHƯA XÁC MINH: máy chủ có thể đã ghi phiếu này. Không nhập lại. Hãy '
             'kiểm tra trước, rồi gửi lại đúng phiếu này hoặc để chủ cửa hàng '
             'khóa mã.'
@@ -358,6 +395,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
           title: Text(
             command.isMoney
                 ? 'Chứng từ ${_slipCode(command)}'
+                : command.isReturn
+                ? 'Phiếu trả ${_slipCode(command)}'
                 : 'Phiếu nhập ${_receiptCode(command)}',
           ),
           content: SizedBox(
@@ -371,6 +410,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                   for (final line
                       in command.isMoney
                           ? _moneyLines(command)
+                          : command.isReturn
+                          ? _returnLines(command)
                           : _receiptLines(command))
                     Text(line),
                   if (row.lastError?.isNotEmpty == true)
@@ -503,8 +544,23 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     ),
   );
 
+  Widget _returnTile(PendingOperation row, OfflineBookOperation command) => Card(
+    child: ListTile(
+      key: ValueKey('offline-return-${row.id}'),
+      title: Text('${command.label} ${_slipCode(command)}'),
+      subtitle: Text(
+        '${command.slip!.label}\n'
+        '${_money(command.slip!.credit + command.slip!.refund)} · ${_rowStatus(row)}',
+      ),
+      isThreeLine: true,
+      trailing: Icon(Icons.circle, size: 15, color: _statusColor(row.status)),
+      onTap: () => _showReceipt(row),
+    ),
+  );
+
   Widget _bookTile(PendingOperation row) {
     final command = OfflineBookOperation.decode(row);
+    if (command.isReturn) return _returnTile(row, command);
     if (command.type == OfflineBookOperation.paidReceipt) {
       return _receiptTile(row, command);
     }
@@ -970,6 +1026,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
             final command = OfflineBookOperation.decode(operation);
             final subject = command.isMoney
                 ? '${command.entry!.label} ${_slipCode(command)}'
+                : command.isReturn
+                ? '${command.slip!.label} ${_slipCode(command)}'
                 : _productName(command.target);
             return '${command.label} ${command.target} ${operation.id} $subject'
                 .toLowerCase()

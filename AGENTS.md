@@ -7,6 +7,15 @@
 - Yêu cầu người dùng mới nhất có ưu tiên hơn mô tả lịch sử. Không tự sửa code khi lượt hiện tại chỉ yêu cầu kế hoạch/tài liệu.
 - Không tạo agent/tác vụ phụ trừ khi người dùng yêu cầu hoặc có hướng dẫn áp dụng yêu cầu rõ ràng. Gom thay đổi cùng nghiệp vụ; không mở rộng sang lỗi ngoài phạm vi, ghi nhận vào PROJECT_STATUS.md.
 
+## Nguyên tắc của đợt hoàn thiện (người dùng duyệt 05/12/2026)
+
+- Thứ tự: N5b → PH1–PH8 (chỉ giữ vấn đề thực sự ảnh hưởng an toàn dữ liệu/nghiệp vụ) → logic nghiệp vụ và kiểm tra dữ liệu nhập đúng/sai/thiếu kèm thông báo → UI/UX (N2, N3; Web/PWA, Windows, Super Admin) → nghiệm thu cuối. Danh sách việc ở đầu PROJECT_STATUS.md.
+- Ưu tiên tốc độ, tiết kiệm token/thời gian nhưng không đánh đổi an toàn dữ liệu. Tận dụng kết quả đã có, không tái hiện lại lỗi đã xác nhận; chỉ đọc code liên quan, sửa tối thiểu, kiểm thử đúng phạm vi, ưu tiên test logic bằng công cụ sẵn có. Đủ bằng chứng thì đóng vấn đề.
+- Bỏ công việc, kiểm thử, báo cáo, cải tiến không cần thiết; không thêm tính năng, không tái cấu trúc. P0/P1 trước, P2 sau, P3 chỉ ghi nhận.
+- Không chạy toàn bộ suite sau mỗi sửa nhỏ; chạy tổng thể ở mốc cần thiết và nghiệm thu cuối.
+- Được chủ động sửa và commit local theo từng nhóm khi đạt yêu cầu. Chỉ dừng xin duyệt khi cần đổi lớn kiến trúc, schema, Rules, quyền truy cập, hoặc có nguy cơ ảnh hưởng dữ liệu hiện hữu. Không push, deploy, tác động production khi chưa được đồng ý. Chi phí phát sinh 0 VNĐ.
+- Báo cáo ngắn theo nhóm; không tạo tài liệu dài khi không cần.
+
 ## Kiến trúc hiện tại và hướng dự kiến
 
 - Flutter/Dart + GetX. `SessionController` quản lý Auth/hồ sơ; `ShopController` điều phối giỏ và repository; `ShopData` trong domain chứa nghiệp vụ.
@@ -45,7 +54,7 @@
 - Deploy Rules/Hosting hoặc thay đổi dịch vụ thật cần xác nhận cụ thể cho bản sắp triển khai. Xác nhận cũ không mặc nhiên bao phủ bản mới. Hoàn thành mã, diff và kiểm tra trước khi hỏi duyệt cuối.
 - Không gửi tin nhắn qua Messenger/Zalo/email cho người khác nếu chưa được yêu cầu rõ. Không báo sự kiện “đã gửi” khi chưa có ack.
 - Không tự nâng Flutter/Gradle/Kotlin/Firebase SDK hoặc sửa cache/toolchain để né lỗi. Ưu tiên phiên bản đã khóa và ghi lại lỗi ngoài phạm vi.
-- Không git clean/reset/checkout đè file, xóa untracked hoặc commit/push khi chưa có yêu cầu; workspace có nhiều file chưa được theo dõi từ trước.
+- Không git clean/reset/checkout đè file, xóa untracked hoặc push khi chưa có yêu cầu; commit local theo nhóm việc đã đạt thì được (đợt hoàn thiện). Workspace có nhiều file chưa được theo dõi từ trước.
 
 ## Kiểm tra theo phạm vi
 

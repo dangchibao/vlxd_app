@@ -4,10 +4,11 @@ import '../../domain/shop.dart';
 import '../../domain/admin_epoch.dart';
 import '../../domain/business_ledger.dart';
 import '../../domain/money_entry.dart';
+import '../../domain/return_slip.dart';
 import '../local/app_database.dart';
 
-/// A stock receipt, debt payment or money document kept in the Outbox. The
-/// immutable audit marker is committed in the same Firestore transaction as the
+/// A stock receipt, debt payment, money document or goods return kept in the
+/// Outbox. The immutable audit marker is committed in the same Firestore transaction as the
 /// business mutation.
 class OfflineBookOperation {
   static const receipt = 'receive-stock.v1';
@@ -26,6 +27,14 @@ class OfflineBookOperation {
 
   /// Marker content that locks a [money] ID the server never applied.
   static const lockedMoney = 'void-money.v1';
+
+  /// Owner returns of goods to a supplier or from a sold order; see
+  /// [ReturnSlip].
+  static const supplierReturn = 'supplier-return.v1';
+  static const partialReturn = 'partial-return.v1';
+
+  /// Marker content that locks a return ID the server never applied.
+  static const lockedReturn = 'void-return.v1';
 
   final String type, id, actorId, target;
   final int adminEpoch;
@@ -48,6 +57,9 @@ class OfflineBookOperation {
   /// [money] only.
   final MoneyEntry? entry;
 
+  /// [supplierReturn] and [partialReturn] only.
+  final ReturnSlip? slip;
+
   const OfflineBookOperation({
     this.adminEpoch = 0,
     required this.type,
@@ -69,6 +81,7 @@ class OfflineBookOperation {
     this.fundChecks,
     this.createdAt,
     this.entry,
+    this.slip,
   });
 
   /// The business entry gets the operation ID, so the server can hold it once.
@@ -87,20 +100,53 @@ class OfflineBookOperation {
     entry: entry,
   );
 
+  /// [amount] is the returned quantity; the money is in [slip].
+  factory OfflineBookOperation.returnSlip({
+    required String id,
+    required String actorId,
+    required ReturnSlip slip,
+    int adminEpoch = 0,
+  }) => OfflineBookOperation(
+    adminEpoch: adminEpoch,
+    type: slip.isSupplier ? supplierReturn : partialReturn,
+    id: id,
+    actorId: actorId,
+    target: slip.ref,
+    amount: slip.quantity,
+    slip: slip,
+  );
+
+  static bool isReturnType(String type) =>
+      type == supplierReturn || type == partialReturn;
+
   static bool supports(String type) =>
       type == receipt ||
       type == linkedReceipt ||
       type == paidReceipt ||
       type == payment ||
-      type == money;
+      type == money ||
+      isReturnType(type);
 
   /// Types that are stored before an online send and can have their ID locked.
-  static bool lockable(String type) => type == paidReceipt || type == money;
+  static bool lockable(String type) =>
+      type == paidReceipt || type == money || isReturnType(type);
 
   bool get isMoney => type == money;
 
+  bool get isReturn => isReturnType(type);
+
   /// How people call this record.
-  String get noun => isMoney ? 'chứng từ' : 'phiếu';
+  String get noun => isMoney
+      ? 'chứng từ'
+      : isReturn
+      ? 'phiếu trả'
+      : 'phiếu';
+
+  String get _capitalNoun => isMoney
+      ? 'Chứng từ'
+      : isReturn
+      ? 'Phiếu trả'
+      : 'Phiếu';
 
   bool get resendable => entry?.resendable ?? true;
 
@@ -109,6 +155,10 @@ class OfflineBookOperation {
 
   String get label => isMoney
       ? BusinessLedger.kinds[entry!.kind]!
+      : type == supplierReturn
+      ? 'Trả hàng nhà cung cấp'
+      : type == partialReturn
+      ? 'Khách trả một phần'
       : type == paidReceipt
       ? 'Nhập kho có công nợ NCC'
       : isReceipt
@@ -144,6 +194,7 @@ class OfflineBookOperation {
       'createdAt': createdAt?.toIso8601String(),
     },
     if (isMoney) 'entry': entry!.toJson(),
+    if (isReturn) 'slip': slip!.toJson(),
   });
 
   factory OfflineBookOperation.decode(PendingOperation row) {
@@ -167,6 +218,21 @@ class OfflineBookOperation {
           amount: json['amount'] as int,
         ),
       );
+    }
+    if (isReturnType(row.operationType)) {
+      final slip = ReturnSlip.fromJson(json['slip'] as Json);
+      final command = OfflineBookOperation.returnSlip(
+        adminEpoch: parseAdminEpoch(json['adminEpoch']),
+        id: row.id,
+        actorId: json['actorId'] as String,
+        slip: slip,
+      );
+      if (command.type != row.operationType ||
+          json['target'] != slip.ref ||
+          json['amount'] != slip.quantity) {
+        throw const FormatException('Mã giao dịch offline không hợp lệ.');
+      }
+      return command;
     }
     return OfflineBookOperation(
       adminEpoch: parseAdminEpoch(json['adminEpoch']),
@@ -213,10 +279,7 @@ class OfflineBookOperation {
     if (existing != null) {
       if (isLockMarker(existing)) {
         throw StateError(
-          isMoney
-              ? 'Mã chứng từ đã được khóa trên máy chủ. Chứng từ này không còn '
-                    'ghi được.'
-              : 'Mã phiếu đã được khóa trên máy chủ. Phiếu này không còn ghi được.',
+          'Mã $noun đã được khóa trên máy chủ. $_capitalNoun này không còn ghi được.',
         );
       }
       if (existing['actor'] != actorId ||
@@ -230,6 +293,8 @@ class OfflineBookOperation {
     requireAdminEpoch(adminEpoch, data.adminEpoch);
     if (isMoney) {
       _applyMoney(data, actor, fromOutbox);
+    } else if (isReturn) {
+      slip!.write(data, actor, id);
     } else if (isReceipt) {
       final product = data.product(target);
       if (!product.active ||
@@ -285,6 +350,8 @@ class OfflineBookOperation {
       'actor': actorId,
       'action': isMoney
           ? 'Xác nhận chứng từ ${label.toLowerCase()}'
+          : isReturn
+          ? 'Xác nhận phiếu ${label.toLowerCase()}'
           : type == paidReceipt
           ? 'Xác nhận phiếu nhập có công nợ'
           : '$label offline đã đồng bộ',
@@ -296,7 +363,11 @@ class OfflineBookOperation {
     });
   }
 
-  String get _lockType => isMoney ? lockedMoney : lockedReceipt;
+  String get _lockType => isMoney
+      ? lockedMoney
+      : isReturn
+      ? lockedReturn
+      : lockedReceipt;
 
   /// Whether [marker] is the lock of exactly this record.
   bool isLockMarker(Map<dynamic, dynamic> marker) =>
@@ -323,36 +394,72 @@ class OfflineBookOperation {
     );
   }
 
+  static const _resolve =
+      ' Kiểm tra, gửi lại hoặc khóa mã trong "Trạng thái đồng bộ" trước.';
+
+  /// The same money or goods a stored record is about, and the funds it moves.
+  /// Null for records that block nothing here.
+  static ({String subject, Set<String> funds})? _about(PendingOperation row) {
+    if (!lockable(row.operationType)) return null;
+    final held = OfflineBookOperation.decode(row);
+    if (held.isMoney) {
+      return (subject: held.entry!.subject, funds: held.entry!.funds);
+    }
+    if (held.isReturn) {
+      return (subject: held.slip!.subject, funds: held.slip!.funds);
+    }
+    return (
+      subject: MoneyEntry.supplierSubject(held.supplierId!),
+      funds: (held.paid ?? 0) > 0 ? {held.paymentMethod!} : const <String>{},
+    );
+  }
+
   /// Why this device must not make [next] while [unsettled] records remain.
   static String? moneyBlock(
     MoneyEntry next,
     Iterable<PendingOperation> unsettled,
   ) {
-    const resolve =
-        ' Kiểm tra, gửi lại hoặc khóa mã trong "Trạng thái đồng bộ" trước.';
     for (final row in unsettled) {
-      if (row.operationType != money && row.operationType != paidReceipt) {
+      final ({String subject, Set<String> funds})? held;
+      try {
+        held = _about(row);
+      } catch (_) {
+        return 'Máy này có chứng từ tiền chưa xác minh không đọc được.$_resolve';
+      }
+      if (held == null) continue;
+      if (held.subject == next.subject) {
+        return 'Máy này còn chứng từ cùng nhóm chưa xác minh.$_resolve';
+      }
+      if (next.isCheckpoint &&
+          held.funds.intersection(next.funds).isNotEmpty) {
+        return 'Quỹ này còn khoản tiền chưa xác minh trên máy.$_resolve';
+      }
+    }
+    return null;
+  }
+
+  /// Why this device must not return part of an order while [unsettled] records
+  /// remain: an earlier return of it, or a payment of it still waiting.
+  static String? orderBlock(
+    String orderId,
+    Iterable<PendingOperation> unsettled,
+  ) {
+    for (final row in unsettled) {
+      if (row.operationType != partialReturn && row.operationType != payment) {
         continue;
       }
-      final String? subject;
-      final Set<String> funds;
+      final OfflineBookOperation held;
       try {
-        final held = OfflineBookOperation.decode(row);
-        if (held.isMoney) {
-          subject = held.entry!.subject;
-          funds = held.entry!.funds;
-        } else {
-          subject = MoneyEntry.supplierSubject(held.supplierId!);
-          funds = (held.paid ?? 0) > 0 ? {held.paymentMethod!} : const {};
-        }
+        held = OfflineBookOperation.decode(row);
       } catch (_) {
-        return 'Máy này có chứng từ tiền chưa xác minh không đọc được.$resolve';
+        return 'Máy này có phiếu chưa xác minh không đọc được.$_resolve';
       }
-      if (subject == next.subject) {
-        return 'Máy này còn chứng từ cùng nhóm chưa xác minh.$resolve';
-      }
-      if (next.isCheckpoint && funds.intersection(next.funds).isNotEmpty) {
-        return 'Quỹ này còn khoản tiền chưa xác minh trên máy.$resolve';
+      if (held.target == orderId) {
+        return held.type == payment
+            ? 'Đơn này còn khoản thu chờ đồng bộ trên máy. Gửi hoặc bỏ trong '
+                  '"Trạng thái đồng bộ" trước.'
+            : 'Đơn này còn phiếu trả chưa xác minh trên máy. Không hoàn tiền '
+                  'lần nữa.$_resolve';
       }
     }
     return null;
@@ -401,10 +508,7 @@ class OfflineBookOperation {
       throw StateError('Chỉ chủ cửa hàng được khóa mã $noun.');
     }
     if (!lockable(type) || actor.id != actorId) {
-      throw StateError(
-        '${isMoney ? 'Chứng từ' : 'Phiếu'} này không được khóa mã bằng tài '
-        'khoản hiện tại.',
-      );
+      throw StateError('$_capitalNoun này không được khóa mã bằng tài khoản hiện tại.');
     }
     final existing = data.audit
         .where((row) => row['id'] == markerId)
@@ -415,6 +519,12 @@ class OfflineBookOperation {
     }
     final written = isMoney
         ? data.businessEntries.any((row) => row['id'] == id)
+        : isReturn
+        ? data.businessEntries.any((row) => row['id'] == id) ||
+              data.stockMoves.any(
+                (row) => row['id'] == id || row['id'] == '$id-0',
+              ) ||
+              data.orders.any((row) => row['lastPartialReturnId'] == id)
         : data.stockMoves.any((row) => row['id'] == 'receipt-$id') ||
               data.businessEntries.any(
                 (row) => row['id'] == 'bill-$id' || row['id'] == 'pay-$id',
@@ -432,6 +542,8 @@ class OfflineBookOperation {
         'actorName': actor.displayName!.trim(),
       'action': isMoney
           ? 'Khóa mã chứng từ tiền chưa ghi'
+          : isReturn
+          ? 'Khóa mã phiếu trả chưa ghi'
           : 'Khóa mã phiếu nhập chưa ghi',
       'target': target,
       'detail': 'Lý do: $reason. Nội dung trên máy (không ghi vào sổ): ${encode()}',

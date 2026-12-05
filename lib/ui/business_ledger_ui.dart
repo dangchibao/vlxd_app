@@ -936,9 +936,11 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
     var method = 'cash';
     var confirmed = false;
     var saving = false;
+    ReturnUnverified? unverified;
     try {
       await safeDialog<void>(
         context: context,
+        barrierDismissible: false,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, set) {
             final entered = decimal(qty.text);
@@ -1048,27 +1050,29 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
                       : () async {
                           set(() => saving = true);
                           try {
-                            await c.verifyUnitCorrectionReady();
-                            await c.change((d, a) {
-                              if (d.adminEpoch != epoch) {
-                                throw StateError(
-                                  'Dữ liệu đã thay đổi. Mở lại phiếu trả.',
-                                );
-                              }
-                              BusinessLedger.returnSupplier(
-                                d,
-                                a,
+                            await c.submitSupplierReturn(
+                              OfflineBookOperation.returnSlip(
                                 id: id,
-                                billId: billId,
-                                quantity: quantity,
-                                credit: credit,
-                                refund: refunded,
-                                method: refunded > 0 ? method : 'none',
-                                reason: reason.text,
-                                date: BusinessLedger.today(),
-                                expectedValue: amount,
-                              );
-                            });
+                                actorId: c.actor!.id,
+                                adminEpoch: epoch,
+                                // The books as the form showed them.
+                                slip: ReturnSlip.supplierReturn(
+                                  basis,
+                                  billId: billId,
+                                  quantity: quantity,
+                                  credit: credit,
+                                  refund: refunded,
+                                  method: method,
+                                  reason: reason.text,
+                                  date: BusinessLedger.today(),
+                                ),
+                              ),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } on ReturnUnverified catch (e) {
+                            // Đã nằm trong trạng thái đồng bộ: đóng để không
+                            // lập lại.
+                            unverified = e;
                             if (ctx.mounted) Navigator.pop(ctx);
                           } catch (e) {
                             if (ctx.mounted) {
@@ -1084,6 +1088,13 @@ class _BusinessLedgerPanelState extends State<BusinessLedgerPanel> {
           },
         ),
       );
+      if (unverified != null && mounted) {
+        await _showUnverified(
+          context,
+          'Phiếu trả chưa xác minh',
+          '${bill['label']} · ${unverified!.message}',
+        );
+      }
     } finally {
       qty.dispose();
       refund.dispose();

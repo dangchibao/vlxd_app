@@ -2,6 +2,18 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
+## Kế hoạch hoàn thiện (người dùng duyệt 05/12/2026)
+
+Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push/deploy/production.
+
+| # | Nhóm | Trạng thái |
+|---|---|---|
+| 1 | N5b: chống ghi trùng trả hàng NCC, trả hàng khách | xong mức checkpoint local 05/12 (mục N5b dưới) |
+| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | đang sàng lọc |
+| 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | chưa |
+| 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | chưa |
+| 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | chưa |
+
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
 
 - Đã đo Web/PWA, Super Admin và Windows bằng DEMO/Emulator và dữ liệu giả. Không sửa mã ứng dụng, không commit/deploy, không ghi production. Chưa thử thiết bị vật lý. Báo cáo, thứ tự sửa và bằng chứng ở `.qa/uiux-baseline/BAO_CAO_GIAI_DOAN_0.md` (ngoài Git). Chưa bắt đầu Giai đoạn 1; chờ phản biện và duyệt.
@@ -28,12 +40,15 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
   - **PH6.** Xác minh dứt điểm Windows integration và hoàn thành N5.
   - **PH7. Đường ghi tiền chưa được bảo vệ sau kết quả chưa rõ** (ghi nhận 05/12 khi chốt N5a; phải xử lý hoặc được chấp nhận rõ trước phát hành):
     - Sửa lương trực tiếp (`editSalary`, `lib/ui/operations.dart`): ghi đè tổng lương và số đã ứng/đã trả bằng số tuyệt đối; không Outbox, không dấu, không chứng từ quỹ, không bị chặn khi còn `salaryPay` treo; chỉ kiểm bản lương lúc mở hộp thoại. Cộng tay khoản mà chứng từ lương đã ghi thì số đã trả bị tính hai lần (đọc mã, chưa tái hiện).
-    - Trả hàng NCC và trả hàng khách một phần: ghi trùng khi nhập lại (đã đo khi phân tích N5). Đợt N5b.
+    - Trả hàng NCC và trả hàng khách một phần: đã vá ở N5b (checkpoint local).
     - Tạo sản phẩm mới kèm nhập có công nợ (PH3). Trả NCC từ Super Admin (`business.supplierPay`): đường riêng, lập kế hoạch mới sau kết quả chưa rõ **chưa đánh giá**.
     - Tạo chuyến giao: mã mới mỗi lần lưu, chuyến trùng cộng chi phí giao hai lần vào báo cáo lãi (đọc mã, chưa tái hiện).
     - Hủy đơn giữ, trả toàn bộ đơn, sửa/hủy lần thu, sửa sổ công nợ khách, điều chỉnh lương, đảo khoản chi/giao dịch quỹ, lập công nợ NCC từ phiếu nhập: ghi thẳng, không Outbox/dấu; chỉ dựa trạng thái, mã gốc hoặc số tuyệt đối để không trùng tiền (căn cứ ở mục 4.2 `.qa/n5/BAO_CAO_N5.md`); chưa thử mất phản hồi qua giao diện.
   - **PH8. Giới hạn của N5a cần được chấp nhận hoặc xử lý trước phát hành:** hai máy cùng nhập mới một khoản vẫn ghi cả hai; máy chạy bản cũ ghi thẳng không dấu; Rules chưa cưỡng chế dấu và quyền khóa (PH1/PH2); khóa mã không gồm trường hợp Admin SDK hạ revision mà không đổi đợt dữ liệu; thiết bị không lưu được Outbox thì không gửi được chứng từ tiền; kiểm quỹ trên dữ liệu thật vẫn bị chặn; chưa chạy Windows integration, thiết bị thật, tắt tiến trình thật, iOS/Android, Web cỡ 390 px.
-- **N5 — CHẶN PHÁT HÀNH: `supplierPay` và chứng từ tiền cùng lớp ghi trùng khi nhập lại sau kết quả chưa rõ.** N5a (hộp thoại chung) đã vá ở mức checkpoint local; N5b (trả hàng NCC, trả hàng khách một phần) chưa làm, bước đầu chỉ phân tích. Phân tích: `.qa/n5/BAO_CAO_N5.md` (ngoài Git, chỉ có trên máy này), thực hiện trên `n4/paid-receipt` tại `dc56116`.
+- **N5 — CHẶN PHÁT HÀNH: `supplierPay` và chứng từ tiền cùng lớp ghi trùng khi nhập lại sau kết quả chưa rõ.** N5a (hộp thoại chung) đã vá ở mức checkpoint local; N5b đã vá ở mức checkpoint local (mục con N5b). Phân tích: `.qa/n5/BAO_CAO_N5.md` (ngoài Git, chỉ có trên máy này), thực hiện trên `n4/paid-receipt` tại `dc56116`.
+  - **N5b — checkpoint local 05/12 (commit trên `n5a/money-entry`; mốc N5a giữ ở `checkpoint/n5a` = `d937565`); chưa push/deploy/production.** Trả hàng NCC và khách trả một phần lưu Outbox trước khi gửi (`supplier-return.v1`, `partial-return.v1`), dấu `offline-<mã>` cùng giao dịch; mất phản hồi thì đóng phiếu, báo "chưa xác minh", xử lý ở Trạng thái đồng bộ (kiểm tra, gửi lại thủ công, chủ khóa mã). Gửi lần đầu và gửi lại cùng điều kiện: phiếu nhập/đơn, lượt trả, công nợ, kiểm kê lô, quỹ hoàn, sổ nợ khách không đổi; giữ ngày lập. Phiếu trả một phần/thu nợ chưa rõ chặn trả tiếp và trả toàn bộ cùng đơn; trả toàn bộ thêm kiểm dữ liệu cũ (kiểm kê, sổ nợ, quỹ). Không đổi Rules, schema Drift. Bằng chứng: analyze sạch, toàn bộ suite 739/739 (18 ca mới `test/return_slip_test.dart`). Chưa chạy Rules Emulator, Web, Windows integration cho đường mới (để nghiệm thu cuối).
+    - Giới hạn: máy khác lập phiếu mới sau khi đã đồng bộ vẫn là lượt trả mới hợp lệ; kiểm kê thực tế làm trước khi mở phiếu không phân biệt được; máy bản cũ ghi thẳng; Rules chưa cưỡng chế dấu (PH1/PH2); trả toàn bộ không qua Outbox (dựa trạng thái đơn); trả hàng từ Super Admin chưa đánh giá.
+    - Đọc mã, chưa tái hiện: Rules giới hạn `businessEntries.note` 12000 ký tự, phiếu trả một phần lưu cả đơn gốc nên đơn rất nhiều dòng có thể bị từ chối.
   - **N5a — nghiệm thu mức checkpoint local ngày 05/12 (ChatGPT), CHƯA nghiệm thu production; chưa push, deploy.** Checkpoint là commit local trên nhánh `n5a/money-entry`, con trực tiếp của `dc56116`; `main`, `checkpoint/n1`, `n4/paid-receipt` giữ nguyên. Mười loại chứng từ được lưu Outbox trước khi gửi, dấu `offline-<mã>` cùng giao dịch, dùng chung đường gửi với N4; gửi lại thủ công giữ nguyên mã và nội dung, có kiểm điều kiện gốc; đặt số dư/kiểm quỹ không gửi lại; chỉ chủ khóa mã, bắt buộc lý do. Không đổi Rules, schema Drift, cấu hình Firebase. Production vẫn gửi Outbox thủ công và chưa có bản vá.
   - **Bằng chứng:** analyze sạch; toàn bộ suite 721/721; Rules Emulator hai cửa hàng 64/64 và Rules dự án 29/29; Web release + Emulator 28 ca, 156/156 kiểm tra, trong đó cả 14 ca có gửi lại chạy trên bản dựng cuối (89/89; chạy lại 11 ca khi chốt: 63/63). Probe ngoài Git 7/7: chứng từ giống nhau chỉ làm từ chối gửi lại, bản ghi giữ nguyên, không bỏ được; xác nhận chỉ dựa vào dấu của chính chứng từ. Windows integration không chạy; chưa thử thiết bị thật. Báo cáo, diff, giới hạn, danh mục bằng chứng: `.qa/n5a/BAO_CAO_N5a.md`, `.qa/n5a/BANG_CHUNG.md` (ngoài Git).
   - **Giới hạn:** xem PH5 (chặn nhầm, bỏ sót), PH7 (đường ghi tiền chưa bảo vệ), PH8 (giới hạn của N5a).

@@ -65,6 +65,16 @@ class MoneyUnverified extends OperationUnverified {
       );
 }
 
+class ReturnUnverified extends OperationUnverified {
+  ReturnUnverified(String operationId)
+    : super(
+        operationId,
+        'Chưa xác minh được phiếu trả trên máy chủ, có thể đã lưu. Phiếu được '
+        'giữ trong "Trạng thái đồng bộ". Không lập lại và không hoàn tiền hay '
+        'xuất hàng lần nữa; hãy kiểm tra ở đó.',
+      );
+}
+
 /// The commit succeeded but another session is active by now.
 class SessionChangedAfterCommit extends StateError {
   SessionChangedAfterCommit()
@@ -1114,6 +1124,50 @@ class ShopController extends GetxController {
             ),
       unverified: MoneyUnverified.new,
     );
+  }
+
+  /// A return to a supplier: stored before it is sent, and like before it waits
+  /// for every unresolved record on this device.
+  Future<void> submitSupplierReturn(OfflineBookOperation command) =>
+      _submitStored(
+        command,
+        type: OfflineBookOperation.supplierReturn,
+        ready: verifyUnitCorrectionReady,
+        journal: (outbox, payload) => outbox.journalBeforeSend(
+          id: command.id,
+          operationType: command.type,
+          payloadJson: payload,
+          onlyWhenSettled: true,
+        ),
+        unverified: ReturnUnverified.new,
+      );
+
+  /// A partial return of a sold order. It waits only for unresolved records of
+  /// the same order, so offline sales still waiting do not stop it.
+  Future<void> submitPartialReturn(OfflineBookOperation command) =>
+      _submitStored(
+        command,
+        type: OfflineBookOperation.partialReturn,
+        ready: null,
+        journal: (outbox, payload) => outbox.journalWhenClear(
+          id: command.id,
+          operationType: command.type,
+          payloadJson: payload,
+          refusal: (rows) =>
+              OfflineBookOperation.orderBlock(command.target, rows),
+        ),
+        unverified: ReturnUnverified.new,
+      );
+
+  /// Refuses while this device holds an unresolved return or payment of
+  /// [orderId]: the money may already have been handed back.
+  Future<void> requireNoPendingReturn(String orderId) async {
+    if (!isLive) return;
+    final rows = await _checkoutOutbox?.unsettledOperations();
+    final reason = rows == null
+        ? null
+        : OfflineBookOperation.orderBlock(orderId, rows);
+    if (reason != null) throw StateError(reason);
   }
 
   /// Store, send once, then forget the record only when the outcome is certain.

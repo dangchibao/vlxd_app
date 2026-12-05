@@ -47,7 +47,8 @@ class ManualOutbox {
   static bool canClose(PendingOperation row) =>
       row.operationType == 'checkout.v1' && OutboxRepository.isConflict(row);
 
-  /// Only a stock receipt with settlement or a money document still unresolved.
+  /// Only a stock receipt with settlement, a money document or a goods return
+  /// still unresolved.
   static bool canLock(PendingOperation row) =>
       OfflineBookOperation.lockable(row.operationType) &&
       row.status == 'failed';
@@ -173,9 +174,8 @@ class ManualOutbox {
   Future<String> lockReceipt(String id, String reason) async {
     final uid = _session();
     final held = await outbox.getById(id);
-    final noun =
-        held != null && held.operationType == OfflineBookOperation.money
-        ? 'chứng từ'
+    final noun = held != null && OfflineBookOperation.lockable(held.operationType)
+        ? OfflineBookOperation.decode(held).noun
         : 'phiếu';
     final ownerOnly = 'Chỉ chủ cửa hàng được khóa mã $noun.';
     _requireOwner(shop.actor, ownerOnly);
@@ -352,10 +352,10 @@ class ManualOutbox {
           'chưa có, chủ cửa hàng khóa mã rồi đếm tiền và lập lại.',
         );
       }
-      if (command.isMoney) {
+      if (command.isMoney || command.isReturn) {
         _requireOwner(
           shop.actor,
-          'Chỉ chủ cửa hàng được gửi lại chứng từ này.',
+          'Chỉ chủ cửa hàng được gửi lại ${command.noun} này.',
         );
       }
       return;

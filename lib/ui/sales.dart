@@ -2267,6 +2267,20 @@ Future<void> returnSoldOrderDialog(BuildContext context, Json order) async {
   final hasRefund = expectedRefund > 0;
   var confirmedRefund = !hasRefund;
   var refundMethod = '';
+  // The books as the form showed them: a stock count, a fund check or a debt
+  // correction made meanwhile may already include this return.
+  final basis = controller.data;
+  final lots = [
+    for (final line in order['lines'] as List)
+      for (final allocation in (line as Map)['allocations'] as List? ?? const [])
+        (allocation as Map)['lot'],
+  ];
+  final lotCounts = ReturnSlip.lotCounts(basis, lots);
+  final debtVersion = ReturnSlip.customerVersion(basis, order['customerId']);
+  final fundChecks = {
+    for (final fund in ['cash', 'bank'])
+      fund: BusinessLedger.fundChecks(basis, fund),
+  };
   try {
     await safeDialog<void>(
       context: context,
@@ -2319,11 +2333,25 @@ Future<void> returnSoldOrderDialog(BuildContext context, Json order) async {
             ),
             FilledButton(
               onPressed: () => attempt(() async {
+                await controller.requireNoPendingReturn(order['id'] as String);
                 await controller.change(
                   (d, a) {
                     final current = d.orders.firstWhere((row) => row['id'] == order['id']);
+                    if (current['status'] == 'Đã trả hàng') {
+                      throw StateError('Đơn này đã được ghi trả hàng. Không hoàn tiền lần nữa; xem lịch sử đơn.');
+                    }
                     if (ShopData.netCollected(current) != expectedRefund) {
                       throw StateError('Tiền đã thu thay đổi. Mở lại phiếu trả hàng.');
+                    }
+                    if (jsonEncode(ReturnSlip.lotCounts(d, lots)) != jsonEncode(lotCounts)) {
+                      throw StateError('Lô hàng vừa được kiểm kê hoặc ghi hao hụt/thừa. Nếu số đếm đã gồm hàng trả, mở lại phiếu rồi kiểm kê lại lô.');
+                    }
+                    if (ReturnSlip.customerVersion(d, current['customerId']) != debtVersion) {
+                      throw StateError('Công nợ khách vừa được chỉnh tay. Đối chiếu rồi mở lại phiếu trả hàng.');
+                    }
+                    final fund = switch (refundMethod) { 'Tiền mặt' => 'cash', 'Chuyển khoản' => 'bank', _ => null };
+                    if (hasRefund && fund != null && BusinessLedger.fundChecks(d, fund) != fundChecks[fund]) {
+                      throw StateError('Quỹ vừa được đặt số dư hoặc kiểm tra. Nếu số đếm đã gồm khoản hoàn, mở lại phiếu rồi kiểm quỹ lại.');
                     }
                     d.returnSoldOrder(order['id'] as String, reason.text, a,
                       cashWasReturned: confirmedRefund, refundMethod: refundMethod);
@@ -3428,6 +3456,8 @@ Future<void> _exportSavedQuote(
 Future<void> partialReturnDialog(BuildContext context, Json order) async {
   final c = Get.find<ShopController>(),
       expected = Json.from(jsonDecode(jsonEncode(order)) as Map);
+  final basis = c.data, epoch = c.data.adminEpoch;
+  ReturnUnverified? unverified;
   final lines = expected['lines'] as List;
   int selected = 0;
   final qty = TextEditingController(), reason = TextEditingController();
@@ -3437,6 +3467,7 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
   try {
     await safeDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) {
           ({Json order, List<Json> allocations, int refund, int credit})?
@@ -3539,19 +3570,27 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
                     : () async {
                         set(() => saving = true);
                         try {
-                          await c.change(
-                            (d, a) => PartialReturn.commit(
-                              d,
-                              a,
+                          await c.submitPartialReturn(
+                            OfflineBookOperation.returnSlip(
                               id: id,
-                              expected: expected,
-                              index: selected,
-                              quantity: areaUnits(parsed),
-                              reason: reason.text,
-                              cashReturned: confirmed,
-                              method: method,
+                              actorId: c.actor!.id,
+                              adminEpoch: epoch,
+                              slip: ReturnSlip.partialReturn(
+                                basis,
+                                orderId: expected['id'] as String,
+                                lineIndex: selected,
+                                quantity: areaUnits(parsed),
+                                method: method,
+                                reason: reason.text,
+                                date: BusinessLedger.today(),
+                              ),
                             ),
                           );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } on ReturnUnverified catch (e) {
+                          // Đã nằm trong trạng thái đồng bộ: đóng để không
+                          // lập lại.
+                          unverified = e;
                           if (ctx.mounted) Navigator.pop(ctx);
                         } catch (e) {
                           if (ctx.mounted) {
@@ -3567,6 +3606,13 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
         },
       ),
     );
+    if (unverified != null && context.mounted) {
+      await _showUnverified(
+        context,
+        'Phiếu trả chưa xác minh',
+        'Đơn ${expected['id']} · ${unverified!.message}',
+      );
+    }
   } finally {
     qty.dispose();
     reason.dispose();

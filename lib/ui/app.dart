@@ -36,6 +36,7 @@ import '../domain/business_review.dart';
 import '../domain/business_ledger.dart';
 import '../domain/money_entry.dart';
 import '../domain/partial_return.dart';
+import '../domain/return_slip.dart';
 import '../domain/unit_rules.dart';
 import '../domain/product_discovery.dart';
 import '../domain/invoice_filter.dart';
