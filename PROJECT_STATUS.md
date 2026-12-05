@@ -4,7 +4,7 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Kế hoạch hoàn thiện (người dùng duyệt 05/12/2026)
 
-Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push; Rules và Web/PWA 1.0.19 đã deploy production 05/12, Windows máy này đã cài 1.0.19.
+Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Rules và Web/PWA 1.0.19 đã deploy production 05/12, Windows máy này đã cài 1.0.19; nhánh `n5a/money-entry` đã push (repo công khai, `main` không đổi, chưa tạo PR).
 
 | # | Nhóm | Trạng thái |
 |---|---|---|
@@ -56,7 +56,9 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Rules không đổi: phát lại bộ ghi thật 114/114 hai cửa hàng, gồm bán vượt tồn 1 và 25 dòng của chủ, nhân viên và bán tiếp khi tồn đã âm. Web release + Emulator với tài khoản bán hàng 10/10 (`.qa/rules-ph/web-oversell.log`).
 - Giới hạn: Rules không kiểm tồn hay bắt buộc lý do, nên điều kiện này do ứng dụng giữ; máy bản 1.0.18 vẫn chỉ cho chủ bán vượt tồn đến khi cập nhật; lượng thiếu khi gửi muộn có thể lớn hơn lúc xác nhận, nhật ký ghi lượng thực tại lúc ghi.
 
-### Phát hành 1.0.19+20 — 05/12 (Web/PWA đã deploy, Windows máy này đã cài; chưa push)
+### Phát hành 1.0.19+20 — 05/12 (Web/PWA đã deploy, Windows máy này đã cài; đã push nhánh)
+
+- **Push (chủ yêu cầu, đã được báo repo công khai):** 34 commit lên `origin/n5a/money-entry`. Quét trước push 11.651 dòng thêm mới: không thấy khóa, token, email hay số điện thoại mới; không có file nhị phân. `main` giữ `40acdc4`.
 
 - **16:56 cài Windows máy này (chủ duyệt):** 1.0.19+20, 25 file trùng build; 7 file dữ liệu cục bộ không đổi, bản chép ở `D:/VLXD_Backups/windows-before-1.0.19-20261205-165547`; mở tới màn chọn cửa hàng. Chưa đăng nhập thử trên Windows.
 - Ghi nhận (P3, không sửa): DB cục bộ trước reset `vlxd_bayhai_local.sqlite` còn 1 `receive-stock.v1` pending; bản hiện tại không mở file này.
