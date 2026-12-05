@@ -54,6 +54,12 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Rules không đổi: phát lại bộ ghi thật 114/114 hai cửa hàng, gồm bán vượt tồn 1 và 25 dòng của chủ, nhân viên và bán tiếp khi tồn đã âm. Web release + Emulator với tài khoản bán hàng 10/10 (`.qa/rules-ph/web-oversell.log`).
 - Giới hạn: Rules không kiểm tồn hay bắt buộc lý do, nên điều kiện này do ứng dụng giữ; máy bản 1.0.18 vẫn chỉ cho chủ bán vượt tồn đến khi cập nhật; lượng thiếu khi gửi muộn có thể lớn hơn lúc xác nhận, nhật ký ghi lượng thực tại lúc ghi.
 
+### Chuẩn bị phát hành 1.0.19+20 — 05/12 (chưa push, chưa deploy, chưa cài)
+
+- Số bản 1.0.19+20. Đã dựng gói Web (manifest `FA67A49ACAF3210FF726A0AB`) và bộ cài Windows, tắt tự gửi Outbox; gói Web mở và tải lại khi mất máy chủ web 4/4 với Auth/Firestore bị chặn.
+- Hồ sơ nghiệm thu, hash, thứ tự cập nhật (Rules trước), quay lui và danh sách thử thiết bị thật: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
+- Còn chờ chủ: duyệt từng bước deploy; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
+
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
 - Báo lỗi theo từng ô cho sản phẩm, đơn bán, lương, báo giá; số lượng viết kiểu ngăn hàng nghìn (`2.000`) bị từ chối thay vì đọc thành 2 (`1.5`, `1,5`, `1.125` giữ nguyên; `2.500` vẫn đọc là 2,5).

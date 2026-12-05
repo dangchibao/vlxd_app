@@ -1,0 +1,51 @@
+# Nghiệm thu phát hành 1.0.19+20
+
+Chuẩn bị ngày 05/12/2026. **Chưa push, chưa deploy, chưa cài, chưa đụng production.** Mọi bước có tác động thật cần chủ đồng ý riêng.
+
+## Gói ứng viên
+
+Dựng ngày 05/12/2026 từ mã F06 (`c08c594`) với số bản 1.0.19+20; cả Web và Windows tắt tự gửi Outbox (cách dựng như 1.0.18). Gói nằm ngoài Git, chỉ có trên máy này.
+
+| Gói | Đường dẫn | SHA-256 |
+|---|---|---|
+| Web (49 file, manifest `FA67A49ACAF3210FF726A0AB`) | `.qa/release-1.0.19/public`, cấu hình Hosting `.qa/release-1.0.19/firebase.json` | `main.dart.js`: `FEA505C8C361E6C660EB76A3417CFBA6CD72A7E0B78553E2D60B03DF5BD9D9E5` |
+| Web nén | `.qa/release-1.0.19/VLXD_Web_1.0.19.zip` | `CC48FB796DCD4987B15F63090777C9EDE65E904E2953948D6181D62C625CE12E` |
+| Bộ cài Windows | `release/installers/VLXD_App_Setup_1.0.19.exe` | `7FB2C04545B9F166EABC6979A96576451D154A25B1CAA7179B049649DE567B8E` |
+| Rules đi kèm | `firestore.rules` | `58E2A418A772FDAD91FFA13FEC1D1DC5A31E42AA765BFDF3FC6262E4B4EF70A8` |
+
+Bản để quay lui: bộ cài `release/installers/VLXD_App_Setup_1.0.18.exe`; Web 1.0.18 manifest `75D8DA61BAD3AEA7D0491734`, Hosting `projects/vlxd-bay-hai/sites/vlxd-bay-hai/versions/0e2bf9e8f7104521`.
+
+Đã kiểm trước khi đóng gói (chỉ DEMO/Emulator): `node tools/vlxd.mjs verify` đạt (Super Admin, Rules dự án và sao lưu 34/34, Flutter 772/772, analyze sạch); Service Worker 3/3; Windows integration 2/2; phát lại bộ ghi thật với Rules mới 114/114; Web F06 bằng tài khoản bán hàng 10/10. Gói Web ứng viên: mở màn chọn cửa hàng và tải lại khi máy chủ web đã tắt 4/4 (chặn Auth/Firestore, chưa đăng nhập). Bộ cài Windows chưa cài, chưa mở.
+
+## Trước khi cập nhật
+
+- [ ] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục.
+- [ ] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`).
+- [ ] Ghi lại bản Rules đang chạy (`0ef0010b-b434-4939-b17e-0c7c0f4b17e7` ở lần đối chiếu gần nhất) và phiên bản Hosting đang chạy để quay lui.
+
+## Thứ tự cập nhật
+
+1. Deploy Rules (gồm điều kiện hồ sơ nhà cung cấp trên phiếu nhập và PH1/PH2).
+2. Dùng bản 1.0.18 đang chạy, ghi một thao tác bình thường mỗi cửa hàng: vẫn được nhận.
+3. Deploy Hosting từ thư mục gói Web; đối chiếu mã manifest đang phục vụ.
+4. Cài bộ cài Windows 1.0.19 (giữ bộ cài 1.0.18 để quay lui).
+5. Tải lại Web/PWA trên từng điện thoại cho đến khi nhận bản mới.
+
+Quay lui: trả Rules về bản đã ghi, Hosting về phiên bản trước, cài lại 1.0.18. Dữ liệu đã ghi không bị sửa khi quay lui.
+
+## Nghiệm thu trên thiết bị thật (mỗi cửa hàng)
+
+Dùng giao dịch thật của cửa hàng; không tạo đơn giả trên kho thật.
+
+- [ ] Chủ và nhân viên đăng nhập; số tồn, công nợ, quỹ khớp trước khi cập nhật.
+- [ ] Bán một đơn đủ tồn; in hóa đơn.
+- [ ] Khi có đơn vượt tồn thật: thấy số thiếu, phải nhập lý do, có câu "Không đủ tồn kho. Bạn có muốn tiếp tục bán?"; Nhật ký có người, giờ, lý do.
+- [ ] Một phiếu nhập kho, một lần thu nợ, một chứng từ tiền.
+- [ ] Nhân viên không khóa mã, không đóng đối chiếu, không quản lý tài khoản.
+- [ ] Tắt mạng một điện thoại, lưu một đơn, có mạng lại thì gửi tay: chỉ có một hóa đơn.
+- [ ] PWA cài trên màn hình chính mở được và cập nhật được.
+- [ ] Máy in và bản PDF tiếng Việt.
+
+## Chưa kiểm trong lượt chuẩn bị
+
+Thiết bị thật, PWA cài đặt, máy in, tắt tiến trình thật, APK và iOS (không dựng).
