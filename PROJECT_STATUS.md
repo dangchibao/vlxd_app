@@ -4,7 +4,7 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Kế hoạch hoàn thiện (người dùng duyệt 05/12/2026)
 
-Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Rules và Web/PWA 1.0.19 đã deploy production 05/12, Windows máy này đã cài 1.0.19; nhánh `n5a/money-entry` đã push (repo công khai, `main` không đổi, chưa tạo PR).
+Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Rules và Web/PWA 1.0.19 đã deploy production 05/12, Windows máy này đã cài 1.0.19; nhánh `n5a/money-entry` và `main` đã push (repo công khai).
 
 | # | Nhóm | Trạng thái |
 |---|---|---|
@@ -58,7 +58,8 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 
 ### Phát hành 1.0.19+20 — 05/12 (Web/PWA đã deploy, Windows máy này đã cài; đã push nhánh)
 
-- **Push (chủ yêu cầu, đã được báo repo công khai):** 34 commit lên `origin/n5a/money-entry`. Quét trước push 11.651 dòng thêm mới: không thấy khóa, token, email hay số điện thoại mới; không có file nhị phân. `main` giữ `40acdc4`.
+- **Push (chủ yêu cầu, đã được báo repo công khai):** 34 commit lên `origin/n5a/money-entry`. Quét trước push 11.651 dòng thêm mới: không thấy khóa, token, email hay số điện thoại mới; không có file nhị phân. Lúc đó `main` giữ `40acdc4`.
+- **Push `main` (chủ yêu cầu):** fast-forward `40acdc4` → `3cd637e`, sau đó cùng commit ghi sổ; `main` cục bộ cập nhật theo, thư mục làm việc vẫn ở nhánh `n5a/money-entry`. Repo không có workflow, webhook hay deployment chạy theo `main`.
 
 - **16:56 cài Windows máy này (chủ duyệt):** 1.0.19+20, 25 file trùng build; 7 file dữ liệu cục bộ không đổi, bản chép ở `D:/VLXD_Backups/windows-before-1.0.19-20261205-165547`; mở tới màn chọn cửa hàng. Chưa đăng nhập thử trên Windows.
 - Ghi nhận (P3, không sửa): DB cục bộ trước reset `vlxd_bayhai_local.sqlite` còn 1 `receive-stock.v1` pending; bản hiện tại không mở file này.

@@ -1,6 +1,6 @@
 # Nghiệm thu phát hành 1.0.19+20
 
-Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày 05/12: Rules 16:22, Web/PWA 1.0.19 16:52, cài Windows 1.0.19 trên máy này 16:56. Chủ cho push nhánh `n5a/money-entry` lên GitHub (repo công khai); `main` không đổi. Chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày 05/12: Rules 16:22, Web/PWA 1.0.19 16:52, cài Windows 1.0.19 trên máy này 16:56. Chủ cho push nhánh `n5a/money-entry` rồi push `main` lên GitHub (repo công khai). Chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
 
 ## Cài Windows trên máy này (bước 4) — xong
 
