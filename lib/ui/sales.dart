@@ -1794,7 +1794,7 @@ class _CartPanelState extends State<CartPanel> {
                             'Lưu đơn offline trên máy?',
                             'Đơn sẽ chỉ được lưu vào SQLite trên thiết bị này. '
                                 'Chưa tạo hóa đơn Firebase, chưa trừ tồn kho trên server '
-                                'cho đến khi máy chủ xác nhận. App sẽ thử gửi khi có mạng.\n'
+                                'cho đến khi máy chủ xác nhận. $_offlineSendPromise\n'
                                 '${_saleSummary(amounts)}',
                           );
                           if (!accepted || !context.mounted) return;
@@ -1808,7 +1808,7 @@ class _CartPanelState extends State<CartPanel> {
                 const SizedBox(height: 6),
                 hint(
                   'Chỉ lưu trên thiết bị này • Chưa phải hóa đơn đã chốt. '
-                  'Tự động gửi khi có mạng; chỉ cần kiểm tra nếu có xung đột.',
+                  '$_offlineSendPromise',
                 ),
               ],
             ],
@@ -3622,3 +3622,8 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
     reason.dispose();
   }
 }
+
+/// Builds without automatic sending must not promise it.
+String get _offlineSendPromise => Get.isRegistered<AutoSyncCoordinator>()
+    ? 'Tự động gửi khi có mạng; chỉ cần kiểm tra nếu có xung đột.'
+    : 'Bản này không tự gửi: khi có mạng, mở "Trạng thái đồng bộ" để gửi.';

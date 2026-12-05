@@ -10,8 +10,8 @@ Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md.
 |---|---|---|
 | 1 | N5b: chống ghi trùng trả hàng NCC, trả hàng khách | xong mức checkpoint local 05/12 (mục N5b dưới) |
 | 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong phần mã 05/12; PH1/PH2 chờ duyệt đổi Rules; PH6 ở nghiệm thu cuối |
-| 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | đang làm |
-| 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | chưa |
+| 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | xong 05/12 (mục nhóm 3) |
+| 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | đang làm |
 | 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | chưa |
 
 ### Kết quả sàng lọc PH1–PH8 — 05/12 (commit local, chưa push/deploy)
@@ -25,6 +25,13 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - **PH6 — để nghiệm thu cuối.**
 - **PH7 — đã vá hai đường:** chuyến giao giữ một mã mỗi hộp thoại; không sửa tay lương khi máy còn `salaryPay` chưa xác minh của dòng đó. Chấp nhận giữ: các đường ghi thẳng chỉ dựa trạng thái/mã gốc/số tuyệt đối; trả NCC từ Super Admin chưa đánh giá.
 - **PH8 — chấp nhận là giới hạn**, không thêm mã.
+
+### Nhóm 3: dữ liệu nhập và thông báo — 05/12
+
+- Báo lỗi theo từng ô cho sản phẩm, đơn bán, lương, báo giá; số lượng viết kiểu ngăn hàng nghìn (`2.000`) bị từ chối thay vì đọc thành 2 (`1.5`, `1,5`, `1.125` giữ nguyên; `2.500` vẫn đọc là 2,5).
+- Sửa câu "Chỉ chủ được quản lý tài khoản…" hiện cho mọi thao tác chỉ-chủ; bản gửi thủ công không còn hứa tự gửi.
+- Toàn bộ suite 747/747, analyze sạch.
+- Ghi nhận, chưa sửa: thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; F06 (bán âm/duyệt đơn lớn) chờ chủ chốt.
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
 

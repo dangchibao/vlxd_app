@@ -33,7 +33,7 @@ class Actor {
 
   void requireAdmin() {
     if (!canAdmin) {
-      throw StateError('Chỉ chủ được quản lý tài khoản và cấp quyền.');
+      throw StateError('Chỉ chủ cửa hàng được thực hiện thao tác này.');
     }
   }
 }
