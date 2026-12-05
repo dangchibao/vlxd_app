@@ -9,6 +9,7 @@ Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày
 - Outbox đời dữ liệu hiện tại của cả hai cửa hàng trống. File cũ `vlxd_bayhai_local.sqlite` (trước reset, bản hiện tại không mở) còn 1 mục `receive-stock.v1` ở trạng thái `pending`; giữ nguyên, không gửi.
 - Mở thử tới màn chọn cửa hàng rồi đóng; không chọn cửa hàng, không đăng nhập.
 - Quay lui: chạy `release\installers\VLXD_App_Setup_1.0.18.exe`.
+- **Nghiệm thu của chủ, 05/12:** chủ báo "Chạy tốt" cho câu hỏi bản Windows mới đăng nhập và dùng được ở cả hai cửa hàng. Máy in, PWA cài đặt, gửi tay khi mất mạng và đơn vượt tồn chưa được báo riêng.
 
 ## Deploy Web/PWA (bước 3) — xong
 
