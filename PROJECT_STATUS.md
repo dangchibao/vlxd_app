@@ -11,7 +11,7 @@ Chủ yêu cầu chốt bản và kết thúc giai đoạn phát triển. Từ �
 | Firestore Rules | `aea740f5-0798-42d9-b024-b6e476761fd5` | bản `0ef0010b-…` |
 | Web/PWA 1.0.19+20 | Hosting `b2e09fc318ba5ca6`; chủ báo chạy tốt | `0e2bf9e8f7104521` (1.0.18) |
 | Windows 1.0.19+20 | cài trên máy này; chủ báo chạy tốt | bộ cài 1.0.18 |
-| Super Admin | Pages `36e5bed0-eb45-40ea-9b85-627858f59e28`, mở ghi `vlxd-admin-1.0.0`, 71 lệnh; đăng nhập chờ chủ xác nhận | `73db3f63-a6cb-42b0-b3a2-b74644d2057d` |
+| Super Admin | Pages `36e5bed0-eb45-40ea-9b85-627858f59e28`, mở ghi `vlxd-admin-1.0.0`, 71 lệnh; chủ báo đăng nhập được | `73db3f63-a6cb-42b0-b3a2-b74644d2057d` |
 
 - Lệnh, đường dẫn gói, sao lưu và giới hạn: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
 - Mã nguồn giữ khóa Super Admin (`RELEASE_READY=false`); gói mở ghi nằm ngoài Git.
@@ -92,7 +92,8 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - 05/12: chủ báo bản Windows mới **chạy tốt** (đăng nhập và dùng ở cả hai cửa hàng).
 - 05/12 rà Super Admin (chỉ đọc, chưa deploy): trang thật là deployment `73db3f63` (chưa từng ghi sổ), **đang mở ghi** `vlxd-admin-1.0.0`, 70 lệnh. Bundle 1.0.19 khóa ghi, **không deploy nguyên trạng**. Bundle khóa chạy được trong runtime Cloudflare tại máy. Điều kiện còn thiếu và quay lui ở hồ sơ nghiệm thu.
 - **Deploy Super Admin (chủ duyệt, bỏ qua kiểm thử bổ sung):** gói mở ghi chỉ khác bundle 1.0.19 hai dòng khóa; `73db3f63` → `36e5bed0`; trang 200, 16/16 tệp trùng gói, 71 lệnh. Sao lưu trước deploy: `D:/VLXD_Backups/vlxd-before-superadmin-1.0.19-20261205-171119` (hai cửa hàng, hồ sơ, dữ liệu điều khiển). Không đổi Rules, Web/PWA, Windows; không ghi giao dịch thử.
-- Còn chờ chủ: xác nhận đăng nhập Super Admin; nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Chưa dựng APK/iOS.
+- 05/12: chủ báo Super Admin mới trên trang chính thức **đăng nhập được**.
+- Còn chờ chủ: nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 

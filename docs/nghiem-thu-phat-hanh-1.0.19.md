@@ -13,7 +13,7 @@ Chủ duyệt dựng gói mở ghi và deploy, bỏ qua kiểm thử bổ sung, 
 
 - Gói: `.qa/release-1.0.19/admin-pages-production` (ngoài Git, hash ở `admin-pages-production.SHA256.txt` cạnh đó). Chép từ bundle 1.0.19, chỉ `_worker.js` khác: `RELEASE_READY=true`, `RELEASE_ID="vlxd-admin-1.0.0"`. **Mã nguồn giữ khóa** (`RELEASE_READY=false`); dựng lại bundle từ nguồn luôn ra bản khóa ghi, không deploy nguyên trạng.
 - Trước deploy: gói khởi động được trong runtime Cloudflare tại máy (loopback, cấu hình giả, chưa bật biến cho ghi).
-- Sau deploy: trang trả 200, 16/16 tệp tĩnh trùng gói, màn đăng nhập hiện chế độ quản trị dữ liệu thật. **Đăng nhập: chờ chủ xác nhận** (không nhập mật khẩu thay chủ).
+- Sau deploy: trang trả 200, 16/16 tệp tĩnh trùng gói, màn đăng nhập hiện chế độ quản trị dữ liệu thật. **Đăng nhập, 05/12:** chủ báo "Đăng nhập được" trên trang chính thức (chủ tự đăng nhập).
 - Sao lưu chỉ đọc trước deploy: `D:\VLXD_Backups\vlxd-before-superadmin-1.0.19-20261205-171119` (ngoài Git, dữ liệu thật): `bay-hai.json` (revision 118, 43 nhật ký), `hai-soc.json` (revision 136, 62 hàng, 294 nhật ký, 5 mã yêu cầu, 6 chứng từ sổ), `ho-so-tai-khoan.json`, `super-admin.json` (2 tài liệu điều khiển). Checksum và số tài liệu khớp máy chủ. Marker mở ghi đọc được: `vlxd-admin-1.0.0`, bật, không hạn, đủ hai cửa hàng. Không gồm Firebase Auth; chưa diễn tập khôi phục.
 - Chưa kiểm, chủ chấp nhận khi duyệt: ghi qua HTTPS bằng mã mới; xuất CSV và khôi phục báo giá trên trang thật; Super Admin trên dữ liệu do app 1.0.19 ghi. Super Admin ghi bằng tài khoản dịch vụ nên Firestore Rules không chặn lỗi của nó. Điều kiện thiết bị thật, diễn tập khôi phục, quyền và xoay khóa trong `docs/super_admin/GO_LIVE.md` chưa đóng; tài liệu đó còn ghi trạng thái cũ ngày 27/11.
 
