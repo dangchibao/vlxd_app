@@ -303,6 +303,28 @@ void _savedNotice(BuildContext context, String message, {SnackBarAction? action}
         duration: Duration(seconds: action == null ? 4 : 7)));
 }
 
+/// Asks before a form with typed data is thrown away.
+Future<bool> _confirmDiscard(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Bỏ dữ liệu đang nhập?'),
+        content: const Text('Những gì vừa nhập chưa được lưu.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Nhập tiếp'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-discard-form'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Bỏ và đóng'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
 class _SaveDialog extends StatelessWidget {
   const _SaveDialog({super.key, required this.title, required this.content,
     required this.actions, required this.saving, required this.error,

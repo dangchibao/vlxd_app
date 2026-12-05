@@ -93,6 +93,15 @@ void main() {
       await tester.enterText(input('Mã sản phẩm / mã vạch'), 'NEW-TEST');
 
       await tester.enterText(input('Tên sản phẩm'), 'Gạch mới');
+      // A new product has no suggested price.
+      final newPrice = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              (w.decoration?.labelText?.startsWith('Giá bán đ/') ?? false),
+        );
+      expect(tester.widget<TextField>(newPrice).controller!.text, isEmpty);
+      await tester.ensureVisible(newPrice);
+      await tester.enterText(newPrice, '150000');
       final initialReceipt = find.byKey(const ValueKey('initial-receipt-toggle'));
       await tester.ensureVisible(initialReceipt);
       await tester.tap(initialReceipt);

@@ -79,6 +79,13 @@ void main() {
         'Đá xanh thử',
       );
       await tapVisible(tester, find.text('Thêm hàng mới'));
+      final price = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              (w.decoration?.labelText?.startsWith('Giá bán đ/') ?? false),
+        );
+      await tester.ensureVisible(price);
+      await tester.enterText(price, '150000');
       await tapVisible(
         tester,
         find.byKey(const ValueKey('initial-receipt-toggle')),

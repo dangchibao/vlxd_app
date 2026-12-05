@@ -68,6 +68,17 @@ void main() {
       final cancel = find.descendant(of: editor, matching: find.text('Hủy'));
       await tester.tap(cancel);
       await tester.pumpAndSettle();
+      // Typed data is only thrown away after a second answer.
+      await tester.tap(find.text('Nhập tiếp'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(secondary).controller!.text,
+        'đơn vị thử',
+      );
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-discard-form')));
+      await tester.pumpAndSettle();
       expect(editor, findsNothing);
       expect(jsonEncode(shop.data.toJson()), before);
       expect(tester.takeException(), isNull);

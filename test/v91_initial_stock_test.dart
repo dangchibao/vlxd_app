@@ -58,6 +58,7 @@ Future<ShopController> mount(WidgetTester tester, Size size, {
   await type(tester, 'Mã sản phẩm / mã vạch', 'V91-STOCK');
   await type(tester, 'Tên sản phẩm', 'Gạch kiểm thử V91');
   await type(tester, 'Đơn vị (ví dụ: cái, viên, m², m³)', 'viên');
+  await type(tester, 'Giá bán đ/viên', '240000');
   if (role == Role.owner && selectSettlement) {
     await tapVisible(tester, receiptPayment());
     await tester.tap(find.text('Nhập tồn cũ / chỉ ghi kho').last);
@@ -234,6 +235,7 @@ void main() {
     await type(tester, 'Mã sản phẩm / mã vạch', 'V91-AGAIN');
     await type(tester, 'Tên sản phẩm', '  gạch kiểm thử  V91 ');
     await type(tester, 'Đơn vị (ví dụ: cái, viên, m², m³)', 'viên');
+    await type(tester, 'Giá bán đ/viên', '240000');
     await tapVisible(tester, receiptPayment());
     await tester.tap(find.text('Nhập tồn cũ / chỉ ghi kho').last);
     await tester.pumpAndSettle();

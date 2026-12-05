@@ -1153,7 +1153,7 @@ Future<bool> editProduct(
           name: suggestedName,
           size: '',
           supplier: '',
-          price: 240000,
+          price: 0,
           ratio: 0,
           minimum: 0,
         )
@@ -1171,7 +1171,9 @@ Future<bool> editProduct(
       ),
       supplier = TextEditingController(text: p.supplier),
       category = TextEditingController(text: p.categoryLabel),
-      price = TextEditingController(text: '${p.price}'),
+      price = TextEditingController(
+        text: original == null && duplicateFrom == null ? '' : '${p.price}',
+      ),
       ratio = TextEditingController(
         text: p.ratio == 0
             ? ''
@@ -1201,6 +1203,16 @@ Future<bool> editProduct(
   var initialMethod = 'cash';
   var reverseConversion = reverseInitially;
   var saving = false;
+  String typedState() => jsonEncode([
+    for (final field in [
+      code, name, size, unit, secondaryUnit, supplier, category, price, ratio,
+      minimum, note, initialQty, initialCost, initialPaid,
+    ])
+      field.text,
+    p.images,
+    selectedSupplier?['id'],
+  ]);
+  final openedState = typedState();
 
   double enteredConversion() {
     final entered = ratio.text.trim().isEmpty ? 0.0 : decimal(ratio.text);
@@ -1759,7 +1771,15 @@ Future<bool> editProduct(
         ),
         actions: [
           TextButton(
-            onPressed: saving ? null : () => Navigator.pop(ctx),
+            onPressed: saving
+                ? null
+                : () async {
+                    if (typedState() != openedState &&
+                        !await _confirmDiscard(ctx)) {
+                      return;
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
             child: const Text('Hủy'),
           ),
           FilledButton(

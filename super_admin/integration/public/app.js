@@ -22,7 +22,10 @@ function openScreen(title,body,{onClose,step='',store=''}={}){
   const back=button('← Quay lại',()=>dialog.close());back.classList.add('stage-back');
   const heading=node('div');if(step)heading.append(node('small',step,'stage-step'));const h=node('h2',title);h.id='stage-title-'+crypto.randomUUID();heading.append(h);if(store)heading.append(node('span',store,'stage-store'));head.append(back,heading);dialog.setAttribute('aria-labelledby',h.id);
   const error=node('p',undefined,'error stage-error');error.hidden=true;error.setAttribute('role','alert');const area=node('div',undefined,'stage-body');area.append(error,body);dialog.append(head,area);
-  let busy=false,closed=false;const originalClose=dialog.close.bind(dialog);dialog.close=()=>{if(!busy)originalClose();};
+  let busy=false,closed=false,edited=false;const originalClose=dialog.close.bind(dialog);dialog.close=()=>{if(busy||(edited&&!confirm('Bỏ dữ liệu đang nhập và quay lại?')))return;originalClose();};
+  // Only the editing step holds typed data. Escape is taken at keydown because browsers may skip a second cancel event.
+  if(step.startsWith('Bước 2'))for(const type of ['input','change'])dialog.addEventListener(type,()=>{edited=true;});
+  dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();dialog.close();}});
   const finish=()=>{if(closed)return;closed=true;const i=screens.indexOf(handle);if(i>=0)screens.splice(i,1);dialog.remove();onClose?.();};
   dialog.addEventListener('close',finish);dialog.addEventListener('cancel',e=>{e.preventDefault();dialog.close();});
   const handle={dialog,error,body,lock(value){busy=!!value;back.disabled=busy;},close(){dialog.close();},dispose(){busy=false;originalClose();finish();}};
