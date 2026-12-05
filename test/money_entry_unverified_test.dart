@@ -1024,6 +1024,13 @@ void main() {
       },
     );
 
+    test('Chi lương treo: không sửa tay dòng lương đó, dòng khác vẫn sửa', () async {
+      await lose('salaryPay');
+
+      await expectLater(c.requireNoPendingSalary(_pay), throwsStateError);
+      await c.requireNoPendingSalary(_otherPay);
+    });
+
     test(
       'Chi lương treo: chặn mọi kỳ của người đó, không chặn người khác',
       () async {

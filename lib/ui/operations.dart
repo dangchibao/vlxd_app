@@ -1645,6 +1645,9 @@ Future<void> editDelivery(BuildContext context, {Json? original}) async {
       fee = TextEditingController(text: '${original?['fee'] ?? 0}'),
       cost = TextEditingController(text: '${original?['cost'] ?? 0}');
   final images = List<String>.from(original?['images'] ?? []);
+  // One ID per form: saving again after an unknown result cannot add a second
+  // trip with its own fee and cost.
+  final newTripId = 'GH-${newId().substring(0, 8)}';
   await safeDialog<void>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -1734,7 +1737,13 @@ Future<void> editDelivery(BuildContext context, {Json? original}) async {
                 );
               }
               await c.change((db, a) {
-                final id = original?['id'] ?? 'GH-${newId().substring(0, 8)}';
+                final id = original?['id'] ?? newTripId;
+                if (original == null && db.deliveries.any((x) => x['id'] == id)) {
+                  throw StateError(
+                    'Chuyến này đã được ghi ở lần lưu trước. Đóng hộp thoại và '
+                    'xem danh sách chuyến.',
+                  );
+                }
                 final d = <String, dynamic>{
                   ...?original,
                   'id': id,
@@ -2041,7 +2050,9 @@ Future<void> editSalary(BuildContext context, Json p) async {
         ),
         FilledButton(
           onPressed: () => attempt(() async {
-            await Get.find<ShopController>().change((d, a) {
+            final shop = Get.find<ShopController>();
+            await shop.requireNoPendingSalary('${p['id']}');
+            await shop.change((d, a) {
               if (jsonEncode(d.payroll.firstWhere((x) => x['id'] == p['id'])) !=
                   jsonEncode(p)) {
                 throw StateError('Lương vừa thay đổi. Mở lại trước khi sửa.');

@@ -222,6 +222,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Entering the same new goods with a receipt again is refused', (tester) async {
+    final shop = await mount(tester, const Size(390, 850));
+    await type(tester, 'SL nhập (viên)', '20');
+    await type(tester, 'Giá nhập (đ/viên)', '50000');
+    await tapVisible(tester, find.text('Nhập hàng'));
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    // A new form, as after an unconfirmed save: new IDs and a new code.
+    await tapVisible(tester, find.text('Mở kiểm thử'));
+    await type(tester, 'Mã sản phẩm / mã vạch', 'V91-AGAIN');
+    await type(tester, 'Tên sản phẩm', '  gạch kiểm thử  V91 ');
+    await type(tester, 'Đơn vị (ví dụ: cái, viên, m², m³)', 'viên');
+    await tapVisible(tester, receiptPayment());
+    await tester.tap(find.text('Nhập tồn cũ / chỉ ghi kho').last);
+    await tester.pumpAndSettle();
+    await type(tester, 'SL nhập (viên)', '20');
+    await type(tester, 'Giá nhập (đ/viên)', '50000');
+    await tapVisible(tester, find.text('Nhập hàng'));
+    expect(find.textContaining('Đã có mã V91-STOCK'), findsWidgets);
+    expect(shop.data.products, hasLength(1));
+    expect(shop.data.stockMoves, hasLength(1));
+    await tester.pump(const Duration(seconds: 6));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Missing cost and failed save do not leave orphan product or lot', (tester) async {
     final repo = MemoryRepository()..state = ShopData.empty();
     final shop = await mount(tester, const Size(390, 850), repo: repo);

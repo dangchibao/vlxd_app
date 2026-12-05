@@ -1170,6 +1170,17 @@ class ShopController extends GetxController {
     if (reason != null) throw StateError(reason);
   }
 
+  /// Refuses a direct salary edit while this device holds an unresolved salary
+  /// payment of [payrollId]: it may already be counted in the paid total.
+  Future<void> requireNoPendingSalary(String payrollId) async {
+    if (!isLive) return;
+    final rows = await _checkoutOutbox?.unsettledOperations();
+    final reason = rows == null
+        ? null
+        : OfflineBookOperation.salaryBlock(payrollId, rows);
+    if (reason != null) throw StateError(reason);
+  }
+
   /// Store, send once, then forget the record only when the outcome is certain.
   Future<void> _submitStored(
     OfflineBookOperation command, {

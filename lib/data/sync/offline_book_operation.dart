@@ -458,6 +458,28 @@ class OfflineBookOperation {
     return null;
   }
 
+  /// Why this device must not overwrite the salary [payrollId] while
+  /// [unsettled] records remain.
+  static String? salaryBlock(
+    String payrollId,
+    Iterable<PendingOperation> unsettled,
+  ) {
+    for (final row in unsettled) {
+      if (row.operationType != money) continue;
+      final MoneyEntry held;
+      try {
+        held = OfflineBookOperation.decode(row).entry!;
+      } catch (_) {
+        return 'Máy này có chứng từ tiền chưa xác minh không đọc được.$_resolve';
+      }
+      if (held.kind == 'salaryPay' && held.ref == payrollId) {
+        return 'Dòng lương này còn khoản trả chưa xác minh trên máy. Không cộng '
+            'tay vào số đã trả.$_resolve';
+      }
+    }
+    return null;
+  }
+
   /// Why this device must not return part of an order while [unsettled] records
   /// remain: an earlier return of it, or a payment of it still waiting.
   static String? orderBlock(
