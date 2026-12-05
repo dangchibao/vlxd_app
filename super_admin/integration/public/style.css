@@ -297,3 +297,15 @@ progress { display:block;width:100%;height:12px;accent-color:var(--blue);margin:
   .paging { flex-wrap:wrap; }
   .stage-dialog .stage-body > .card { min-width:0; }
 }
+
+/* Wide tables scroll sideways: the name stays on the left and, from tablet width, the actions on the right. */
+@media screen {
+  .table-wrap > table :is(td.name-cell,th.pin-name) { position:sticky; left:0; z-index:1; background:#fff; box-shadow:1px 0 0 var(--border); }
+  .table-wrap > table th.pin-name { z-index:2; background:#e9f1fc; }
+  .table-wrap > table tr:hover td.name-cell { background:#f7faff; }
+}
+@media screen and (min-width:768px) {
+  .table-wrap > table :is(td.pin-end,th.pin-end) { position:sticky; right:0; z-index:1; background:#fff; box-shadow:-1px 0 0 var(--border); }
+  .table-wrap > table th.pin-end { z-index:2; background:#e9f1fc; }
+  .table-wrap > table tr:hover td.pin-end { background:#f7faff; }
+}
