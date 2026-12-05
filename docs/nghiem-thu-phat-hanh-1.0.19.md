@@ -38,6 +38,10 @@ Web thử: chủ vào Bảy Hải, nhân viên bán hàng vào Hai Sóc tới m�
 
 Hash bản thử: bộ cài DEMO `D1128765ACF1C43DA26CC8F2B156956AD7155BEA83495BE938F00B230BB653E4`; Web thử manifest `0C561882662A2FD2E3175486` (gửi Outbox thủ công). Dựng lại bản thử: `release\1.0.19-thu\_dung\dung-ban-thu.ps1`.
 
+### Kết quả chủ kiểm tra
+
+05/12: chủ báo **Đạt** sau khi thử bản DEMO/Emulator (không ghi chi tiết từng phần). Kết quả này không thay nghiệm thu trên thiết bị thật, dữ liệu thật, PWA cài đặt và máy in ở mục dưới, và chưa phải lệnh deploy Hosting hay cài bản chính thức.
+
 ## Deploy Rules (bước 1) — xong
 
 - Trước: ruleset `0ef0010b-b434-4939-b17e-0c7c0f4b17e7`, trùng bản lưu lúc phát hành 1.0.17. Sau: `aea740f5-0798-42d9-b024-b6e476761fd5`, đọc lại trùng `firestore.rules` trong repo. Billing vẫn tắt. Chỉ deploy Rules; không đọc hay ghi dữ liệu cửa hàng.
