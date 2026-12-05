@@ -89,8 +89,15 @@ String conversionHint(Product p) =>
     '1 ${p.conversionFromUnit} = ${NumberFormat('0.####', 'vi').format(p.conversionDisplayFactor)} ${p.conversionToUnit}';
 String day(String v) =>
     DateFormat('dd/MM/yyyy HH:mm').format(DateTime.parse(v).toLocal());
-double decimal(String v) =>
-    double.tryParse(v.trim().replaceAll(',', '.')) ?? double.nan;
+/// A comma or a dot marks the fraction. "2.000" is how people write two
+/// thousand, so it is refused instead of being read as 2.
+double decimal(String v) {
+  final text = v.trim();
+  if (_groupedThousand.hasMatch(text)) return double.nan;
+  return double.tryParse(text.replaceAll(',', '.')) ?? double.nan;
+}
+
+final _groupedThousand = RegExp(r'^[1-9]\d{0,2}\.000$');
 int whole(String v) => int.tryParse(v.replaceAll(' ', '').trim()) ?? -1;
 String newId() => const Uuid().v4();
 

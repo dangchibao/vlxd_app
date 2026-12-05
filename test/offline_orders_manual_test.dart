@@ -176,7 +176,7 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('Bán âm chưa xác minh chỉ được giữ và kiểm tra (${size.width})', (
+    testWidgets('Bán âm chưa xác minh: không gửi, không bỏ, chủ đóng được (${size.width})', (
       tester,
     ) async {
       await add('m4', negativeReason: 'Hàng về mai');
@@ -186,7 +186,23 @@ void main() {
       expect(find.byKey(const ValueKey('close-offline-order')), findsNothing);
       expect(find.byKey(const ValueKey('send-offline-order')), findsNothing);
       expect(find.text('Bỏ giao dịch'), findsNothing);
-      expect(find.textContaining('bản ghi được giữ nguyên'), findsOneWidget);
+      expect(find.textContaining('có thể đóng bản ghi'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('abandon-offline-order')));
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('confirm-offline-abandon'));
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+      await tester.enterText(
+        find.byKey(const ValueKey('abandon-offline-reason')),
+        'Khách đã hủy, hàng chưa giao',
+      );
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+
+      expect(OutboxRepository.isAbandoned((await outbox.getById('m4'))!), isTrue);
+      expect(shop.data.audit.any((row) => row['id'] == 'abandon-m4'), isTrue);
+      expect(sent, isEmpty);
       expect(tester.takeException(), isNull);
       await close(tester);
     });

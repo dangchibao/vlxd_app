@@ -2886,8 +2886,12 @@ int _quoteTotal(Json quote) {
   final subtotal = rows.fold<int>(0, (total, row) => total + row.amount);
   final ship = quote['shipping'] as int;
   final discount = quote['discount'] as int;
-  if (rows.isEmpty || ship < 0 || discount < 0 || discount > subtotal) {
-    throw StateError('Kiểm tra mặt hàng, phí giao và giảm giá.');
+  if (rows.isEmpty) throw StateError('Báo giá chưa có mặt hàng.');
+  if (ship < 0 || discount < 0) {
+    throw StateError('Nhập phí giao và giảm giá từ 0 đ.');
+  }
+  if (discount > subtotal) {
+    throw StateError('Giảm giá không được lớn hơn tiền hàng.');
   }
   return subtotal + ship - discount;
 }

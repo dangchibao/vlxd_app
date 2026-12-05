@@ -546,24 +546,30 @@ class ShopData {
     if (p.unitLabel.trim().length > 40) {
       throw ArgumentError('Đơn vị sản phẩm tối đa 40 ký tự.');
     }
-    if (p.name.trim().isEmpty ||
-        !RegExp(r'^[A-Za-z0-9_-]{1,40}$').hasMatch(p.code) ||
-        p.price <= 0 ||
-        p.price > 1000000000 ||
-        p.ratio < 0 ||
+    // One message per field, so the person knows what to correct.
+    if (p.name.trim().isEmpty) throw ArgumentError('Nhập tên sản phẩm.');
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,40}$').hasMatch(p.code)) {
+      throw ArgumentError(
+        'Mã sản phẩm chỉ gồm chữ không dấu, số, "-" hoặc "_", tối đa 40 ký tự.',
+      );
+    }
+    if (p.price <= 0 || p.price > 1000000000) {
+      throw ArgumentError('Nhập giá bán từ 1 đ đến 1.000.000.000 đ.');
+    }
+    if (p.ratio < 0 ||
         p.ratio > 100000000 ||
         (p.ratio > 0 &&
             !(p.isBulk && p.secondaryUnitLabel.trim().isEmpty) &&
             (p.secondaryUnit.isEmpty ||
                 p.secondaryUnit == p.unit ||
-                p.secondaryUnit.length > 40)) ||
-        p.minimum < 0 ||
-        p.note.length > 1000 ||
-        p.images.length > 11) {
+                p.secondaryUnit.length > 40))) {
       throw ArgumentError(
-        'Kiểm tra tên, mã không dấu, giá, quy đổi và tối đa 11 ảnh.',
+        'Kiểm tra đơn vị phụ (khác đơn vị chính) và hệ số quy đổi.',
       );
     }
+    if (p.minimum < 0) throw ArgumentError('Ngưỡng tồn không được âm.');
+    if (p.note.length > 1000) throw ArgumentError('Ghi chú tối đa 1000 ký tự.');
+    if (p.images.length > 11) throw ArgumentError('Tối đa 11 ảnh cho một sản phẩm.');
     if (products.any(
       (x) => x.id != p.id && x.code.toLowerCase() == p.code.toLowerCase(),
     )) {
@@ -1086,9 +1092,11 @@ class ShopData {
     }
     final existing = orders.where((o) => o['requestId'] == requestId);
     if (existing.isNotEmpty) return existing.first;
-    if (requestId.isEmpty || lines.isEmpty || paid < 0 || ship < 0) {
-      throw ArgumentError('Đơn hàng hoặc số tiền không hợp lệ.');
+    if (requestId.isEmpty || lines.isEmpty) {
+      throw ArgumentError('Đơn hàng chưa có mặt hàng hoặc thiếu mã đơn.');
     }
+    if (paid < 0) throw ArgumentError('Nhập số tiền thu từ 0 đ.');
+    if (ship < 0) throw ArgumentError('Nhập phí giao từ 0 đ.');
     final quantities = <String, int>{};
     final notes = <String, String>{};
     for (final line in lines) {
@@ -1853,8 +1861,11 @@ class ShopData {
 
   void setSalary(String id, int salary, int advance, Actor actor) {
     actor.requireAccess();
-    if (salary < 0 || advance < 0 || advance > salary) {
-      throw ArgumentError('Lương hoặc tiền ứng không hợp lệ.');
+    if (salary < 0 || advance < 0) {
+      throw ArgumentError('Nhập lương và số đã ứng / đã trả là số tiền từ 0 đ.');
+    }
+    if (advance > salary) {
+      throw ArgumentError('Số đã ứng / đã trả không được lớn hơn lương kỳ này.');
     }
     final p = payroll.firstWhere((p) => p['id'] == id);
     log(

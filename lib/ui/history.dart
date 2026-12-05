@@ -34,14 +34,17 @@ Future<void> createPayroll(BuildContext context) async {
         FilledButton(
           onPressed: () => attempt(() async {
             final pay = whole(salary.text), paid = whole(advance.text);
-            if (name.text.trim().isEmpty ||
-                !RegExp(r'^(0[1-9]|1[0-2])/20\d{2}$').hasMatch(period.text) ||
-                pay < 0 ||
-                paid < 0 ||
-                paid > pay) {
-              throw ArgumentError(
-                'Kiểm tra tên, kỳ MM/yyyy và số tiền hợp lệ.',
-              );
+            if (name.text.trim().isEmpty) {
+              throw ArgumentError('Nhập tên nhân viên.');
+            }
+            if (!RegExp(r'^(0[1-9]|1[0-2])/20\d{2}$').hasMatch(period.text)) {
+              throw ArgumentError('Nhập kỳ lương dạng MM/yyyy, ví dụ 12/2026.');
+            }
+            if (pay < 0 || paid < 0) {
+              throw ArgumentError('Nhập lương và số đã ứng / đã trả là số tiền từ 0 đ.');
+            }
+            if (paid > pay) {
+              throw ArgumentError('Số đã ứng / đã trả không được lớn hơn lương kỳ này.');
             }
             await Get.find<ShopController>().change((d, actor) {
               actor.requireAccess();
