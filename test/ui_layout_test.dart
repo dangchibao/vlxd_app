@@ -121,4 +121,17 @@ void main() {
       },
     );
   }
+
+  testWidgets('Giỏ hàng 1366×768: nút chốt đơn nằm trong màn hình', (
+    tester,
+  ) async {
+    final d = ShopData.sample();
+    await _show(tester, const Size(1366, 650), const SalesPage(), d);
+    Get.find<ShopController>().addCart(d.product('PR6060VD'), 14400);
+    await tester.pumpAndSettle();
+    final button = find.text('Chốt đơn mẫu');
+    expect(button.hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(button).dy, lessThanOrEqualTo(650));
+    expect(tester.takeException(), isNull);
+  });
 }

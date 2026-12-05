@@ -1,6 +1,6 @@
 part of 'app.dart';
 
-const _shortSalesHeight = 480.0;
+const _shortSalesHeight = 430.0;
 
 class SalesPage extends StatelessWidget {
   const SalesPage({super.key});
@@ -1839,7 +1839,43 @@ class _CartPanelState extends State<CartPanel> {
                 children: children,
               ),
             )
-          : ListView(padding: const EdgeInsets.all(12), children: children),
+          : LayoutBuilder(
+              builder: (context, panelBox) {
+                // The checkout actions are the last entry. Where there is room
+                // they stay in view; a short panel scrolls as one list.
+                if (panelBox.maxHeight < 520) {
+                  return ListView(
+                    padding: const EdgeInsets.all(12),
+                    children: children,
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(12),
+                        children: children.sublist(0, children.length - 1),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: panelBox.maxHeight * .42,
+                      ),
+                      child: SingleChildScrollView(
+                        key: const ValueKey('cart-checkout-actions'),
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [children.last],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
     );
   }
 }
