@@ -82,9 +82,13 @@ Bản để quay lui: bộ cài `release/installers/VLXD_App_Setup_1.0.18.exe`; 
 
 Không có trong bản sao: tài khoản và mật khẩu Firebase Auth, `superAdminControlSystem` (dữ liệu điều khiển Super Admin). File bổ sung không có lệnh khôi phục dựng sẵn. Lượt này chưa diễn tập khôi phục. Các bản sao cũ mà sổ ghi tại `D:\VLXD_Backups` (gồm bản trước reset 02/12) không còn trong thư mục này.
 
-- [ ] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục.
+- [x] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục. (Chủ báo "Đã trống" ngày 05/12.)
 - [x] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`). Làm lại nếu cửa hàng phát sinh nhiều giao dịch trước ngày cập nhật.
-- [ ] Ghi lại phiên bản Hosting đang chạy để quay lui (Rules đã ghi ở mục trên).
+- [x] Ghi lại phiên bản Hosting đang chạy để quay lui (Rules đã ghi ở mục trên). 05/12: đang phục vụ `0e2bf9e8f7104521`; 41 file trùng gói 1.0.18 lưu ở `.qa/official-1.0.18/public` (manifest `75D8DA61BAD3AEA7D0491734`); billing tắt. Quay lui Web là deploy lại gói đó:
+
+```powershell
+firebase deploy --only hosting --project vlxd-bay-hai --config .qa\official-1.0.18\firebase.json
+```
 
 ## Thứ tự cập nhật
 
