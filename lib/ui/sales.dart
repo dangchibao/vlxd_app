@@ -1,5 +1,7 @@
 part of 'app.dart';
 
+const _shortSalesHeight = 480.0;
+
 class SalesPage extends StatelessWidget {
   const SalesPage({super.key});
   @override
@@ -8,7 +10,9 @@ class SalesPage extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         // Mobile-first sales layout; desktop and tablet keep their old widgets.
-        if (box.maxWidth < 600) {
+        // A low screen (zoomed in, or a phone on its side) uses it too: there
+        // the whole page scrolls, so the products can always be reached.
+        if (box.maxWidth < 600 || box.maxHeight < _shortSalesHeight) {
           return VlxdMobileSalesView();
         }
         final catalogue = Column(

@@ -422,8 +422,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         )
         .toList();
 
-    return Column(
-      children: [
+    final header = <Widget>[
         Container(
           color: const Color(0xFFF4F7FC),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 3),
@@ -481,23 +480,44 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
             ],
           ),
         ),
-        Expanded(
-          child: visible.isEmpty
-              ? const EmptyState(
-                  'Không có sản phẩm phù hợp',
-                  'Đổi từ khóa hoặc chọn nhóm Tất cả.',
-                  Icons.search_off,
-                )
-              : ListView.builder(
-                  key: const ValueKey('mobile-sales-product-list'),
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  itemCount: visible.length,
-                  itemBuilder: (context, i) =>
-                      _productTile(context, visible[i]),
-                ),
-        ),
-        _cartBar(context, c),
-      ],
+    ];
+
+    const empty = EmptyState(
+      'Không có sản phẩm phù hợp',
+      'Đổi từ khóa hoặc chọn nhóm Tất cả.',
+      Icons.search_off,
+    );
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Too low for a fixed header: it scrolls away with the products.
+        final short = box.maxHeight < _shortSalesHeight;
+        final above = short ? header : const <Widget>[];
+        return Column(
+          children: [
+            if (!short) ...header,
+            Expanded(
+              child: visible.isEmpty && !short
+                  ? empty
+                  : ListView.builder(
+                      key: const ValueKey('mobile-sales-product-list'),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      itemCount:
+                          above.length + (visible.isEmpty ? 1 : visible.length),
+                      itemBuilder: (context, i) {
+                        if (i < above.length) return above[i];
+                        if (visible.isEmpty) return empty;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: _productTile(context, visible[i - above.length]),
+                        );
+                      },
+                    ),
+            ),
+            _cartBar(context, c),
+          ],
+        );
+      },
     );
   }
 }

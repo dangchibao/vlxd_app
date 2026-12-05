@@ -234,8 +234,13 @@ class _DebtPageState extends State<DebtPage> {
           ),
         ),
         const SizedBox(height: 10),
-        if (MediaQuery.sizeOf(context).width < 600)
-          Column(
+        // The panel is narrower than the window when the detail sits beside it,
+        // so the layout follows the panel: cards, then a table without the two
+        // columns the detail panel also shows, then the full table.
+        LayoutBuilder(
+          builder: (context, tableBox) {
+            if (tableBox.maxWidth < 680) {
+          return Column(
             children: [
               for (final customer in customers.skip(customerPage * 10).take(10))
                 ListTile(
@@ -297,21 +302,24 @@ class _DebtPageState extends State<DebtPage> {
                   onTap: () => setState(() => selectedId = customer['id']),
                 ),
             ],
-          )
-        else
-          _table(
+          );
+            }
+            final full = tableBox.maxWidth >= 980;
+            return _table(
             DataTable(
               showCheckboxColumn: false,
               columnSpacing: 24,
               horizontalMargin: 12,
               headingRowColor: const WidgetStatePropertyAll(Color(0xFFF0F4FA)),
-              columns: const [
-                DataColumn(label: Text('Tên khách')),
-                DataColumn(label: Text('Phải thu'), numeric: true),
-                DataColumn(label: Text('Đã thu'), numeric: true),
-                DataColumn(label: Text('Còn nợ'), numeric: true),
-                DataColumn(label: Text('Trạng thái')),
-                DataColumn(label: Text('Thao tác')),
+              columns: [
+                const DataColumn(label: Text('Tên khách')),
+                if (full) ...const [
+                  DataColumn(label: Text('Phải thu'), numeric: true),
+                  DataColumn(label: Text('Đã thu'), numeric: true),
+                ],
+                const DataColumn(label: Text('Còn nợ'), numeric: true),
+                const DataColumn(label: Text('Trạng thái')),
+                const DataColumn(label: Text('Thao tác')),
               ],
               rows: customers.skip(customerPage * 10).take(10).map((customer) {
                 final book = c.data.customerBook(customer['id']);
@@ -323,20 +331,33 @@ class _DebtPageState extends State<DebtPage> {
                       setState(() => selectedId = customer['id']),
                   cells: [
                     DataCell(
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            customer['name'],
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          hint('${readableDocumentCode('KH', customer['id'])} · ${customer['phone']}'),
-                        ],
+                      // A long name must not push "Còn nợ" out of view.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              customer['name'],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              '${readableDocumentCode('KH', customer['id'])} · ${customer['phone']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: Color(0xFF526780)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    DataCell(Text(money(total))),
-                    DataCell(Text(money(paid))),
+                    if (full) ...[
+                      DataCell(Text(money(total))),
+                      DataCell(Text(money(paid))),
+                    ],
                     DataCell(
                       Text(
                         money(owed),
@@ -386,7 +407,9 @@ class _DebtPageState extends State<DebtPage> {
                 );
               }).toList(),
             ),
-          ),
+          );
+          },
+        ),
         VlxdPager(
           total: customers.length,
           page: customerPage,
