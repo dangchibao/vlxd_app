@@ -179,6 +179,8 @@ service cloud.firestore {
         allow create: if envelope(id) && amounts()
           && request.resource.data.value.actor == request.auth.uid
           && request.resource.data.value.requestId is string
+          // The owner closed this request ID as never received.
+          && !exists(/databases/$(database)/documents/stores/$(storeId)/audit/$('abandon-' + request.resource.data.value.requestId))
           && !exists(/databases/$(database)/documents/stores/$(storeId)/requests/$(request.resource.data.value.requestId))
           && getAfter(/databases/$(database)/documents/stores/$(storeId)/requests/$(request.resource.data.value.requestId)).data.value.orderId == id;
         allow update: if envelope(id) && amounts()
@@ -350,12 +352,63 @@ service cloud.firestore {
             && e.date is string && e.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && e.at is string
             && ledgerDetails(e) && ledgerRefs(e);
         }
-        allow create: if owner() && envelope(id) && entry();
+        // Records the app can lock by ID: once offline-<ID> is held, that ID
+        // takes no document. A new record and its marker share one commit, so
+        // the marker is not there yet.
+        // A paid receipt <ID> writes bill-<ID> and pay-<ID>.
+        function unlocked(kind) {
+          return !(kind in ['expense','otherExpense','capitalOut','otherIncome','capitalIn','fundOpen','fundClose','fundTransfer','salaryPay','supplierPay','supplierBill','supplierReturn','partialReturn'])
+            || !exists(/databases/$(database)/documents/stores/$(storeId)/audit/$('offline-' + id.replace('^(bill|pay)-', '')));
+        }
+        allow create: if owner() && envelope(id) && entry()
+          && unlocked(request.resource.data.value.kind);
         allow update, delete: if false;
       }
       match /audit/{id} {
+        function row(collection, ref) {
+          return /databases/$(database)/documents/stores/$(storeId)/$(collection)/$(ref);
+        }
+        // Written, respectively created, by the commit that writes this marker.
+        function written(collection, ref) {
+          return getAfter(row(collection, ref)).data.revision == request.resource.data.revision;
+        }
+        function created(collection, ref) {
+          return !exists(row(collection, ref)) && written(collection, ref);
+        }
+        function createdKind(ref, kind) {
+          return created('businessEntries', ref)
+            && getAfter(row('businessEntries', ref)).data.value.kind == kind;
+        }
+        // offline-<ID> confirms that record <ID> was applied, or locks its ID.
+        // A confirmation needs its record in the same commit; a lock needs the
+        // record to be absent and is the owner's only.
+        function confirmation(v) {
+          let ref = id.replace('^offline-', '');
+          let op = v.operationType;
+          return v.operationPayload is string && (
+            op == 'receive-stock.v1' ? written('products', v.target)
+            : op == 'receive-stock-ncc.v1' ? created('stockMoves', 'receipt-' + ref)
+            : op == 'collect-payment.v1' ? written('orders', v.target)
+            : op == 'receive-stock-paid.v1' ? owner() && createdKind('bill-' + ref, 'supplierBill')
+                && created('stockMoves', 'receipt-' + ref)
+            : op == 'money-entry.v1' ? owner() && created('businessEntries', ref)
+            : op == 'supplier-return.v1' ? owner() && createdKind(ref, 'supplierReturn')
+            : op == 'partial-return.v1' ? owner() && createdKind(ref, 'partialReturn')
+            : op == 'void-receipt.v1' ? owner() && !existsAfter(row('businessEntries', 'bill-' + ref))
+                && !existsAfter(row('stockMoves', 'receipt-' + ref))
+            : op in ['void-money.v1', 'void-return.v1'] && owner()
+                && !existsAfter(row('businessEntries', ref))
+          );
+        }
+        // abandon-<request ID> and reconcile-<request ID> close an offline sale.
+        function marker(v) {
+          return id.matches('offline-.*') ? confirmation(v)
+            : id.matches('abandon-.*') ? owner() && !existsAfter(row('requests', id.replace('^abandon-', '')))
+            : !id.matches('reconcile-.*') || owner();
+        }
         allow create: if envelope(id) && request.resource.data.value.actor == request.auth.uid
-          && request.resource.data.value.action is string && request.resource.data.value.detail is string;
+          && request.resource.data.value.action is string && request.resource.data.value.detail is string
+          && marker(request.resource.data.value);
         allow update, delete: if false;
       }
       match /stockMoves/{id} {

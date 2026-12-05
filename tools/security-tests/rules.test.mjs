@@ -365,10 +365,93 @@ test('N4: receipt and lock racing on two connections: exactly one lands', async 
   console.log(`N4 race: ${JSON.stringify(wins)}`);
 });
 
-// Records a limit of the current Rules: owner-only locking is enforced by the
-// app (local role plus a server profile read), not by the server.
-test('N4: Rules do not restrict who may create a marker', async () => {
-  await receiptSetup();
-  await assertSucceeds(commit(db('sales'), 'sales', 'lock', [marker('r1', 'void-receipt.v1', 'sales')]));
+// PH1/PH2: who may write each marker, what must come with it, and what a held
+// ID refuses. The same rules apply to both stores, whose members are separate.
+async function bothStores() {
+  await env.withSecurityRulesDisabled(async c => {
+    for (const role of ['owner', 'sales']) {
+      await setDoc(doc(c.firestore(), `stores/hai-soc/members/hai-${role}`), {role, active: true, displayName: role, mustChangePassword: false});
+    }
+  });
+  return [['bay-hai', 'owner', 'sales'], ['hai-soc', 'hai-owner', 'hai-sales']];
+}
+const note = (id, actor, extra = {}) => ['audit', {id, actor, action: 'mẫu', target: 'P1', detail: 'mẫu', at: receiptStamp.at, ...extra}];
+const money = (id, actor, kind = 'otherExpense') => ['businessEntries', {
+  ...receiptEntry, id, actor, kind, ref: '', amount: 1000, method: 'cash', note: 'phép thử',
+}];
+
+test('PH1: sales cannot lock, close or confirm owner records, in either store', async () => {
+  for (const [store, owner, sales] of await bothStores()) {
+    for (const row of [
+      marker('r1', 'void-receipt.v1', sales), marker('m1', 'void-money.v1', sales), marker('t1', 'void-return.v1', sales),
+      note('abandon-req1', sales), note('reconcile-req1', sales),
+    ]) {
+      await assertFails(commit(db(sales), sales, 'forge', [row], 1, store));
+    }
+    await assertFails(commit(db(sales), sales, 'forge', [money('m1', sales), marker('m1', 'money-entry.v1', sales)], 1, store));
+    // The same rows are the owner's to write.
+    await assertSucceeds(commit(db(owner), owner, 'lock', [marker('r1', 'void-receipt.v1', owner)], 1, store));
+    await assertSucceeds(commit(db(owner), owner, 'money', [money('m1', owner), marker('m1', 'money-entry.v1', owner)], 2, store));
+    await assertSucceeds(commit(db(owner), owner, 'reconcile', [note('reconcile-req1', owner)], 3, store));
+  }
+});
+
+test('PH2: a confirmation needs its record in the same commit', async () => {
+  const stores = await bothStores();
+  const forged = ['money-entry.v1', 'supplier-return.v1', 'partial-return.v1', 'receive-stock-paid.v1', 'receive-stock-ncc.v1', 'receive-stock.v1', 'collect-payment.v1', 'unknown.v1'];
+  for (const [store, owner, sales] of stores) {
+    for (const uid of [owner, sales]) {
+      for (const type of forged) await assertFails(commit(db(uid), uid, 'forge', [marker('x1', type, uid)], 1, store));
+      await assertFails(commit(db(uid), uid, 'forge', [note('offline-x1', uid)], 1, store));
+    }
+    // A record already there does not confirm anything new.
+    await assertSucceeds(commit(db(owner), owner, 'bare', [money('m1', owner)], 1, store));
+    await assertFails(commit(db(owner), owner, 'late-confirm', [marker('m1', 'money-entry.v1', owner)], 2, store));
+    // Nor does a record of another kind, or one written under another ID.
+    await assertFails(commit(db(owner), owner, 'wrong-kind', [money('m2', owner), marker('m2', 'supplier-return.v1', owner)], 2, store));
+    await assertFails(commit(db(owner), owner, 'wrong-id', [money('m3', owner), marker('m4', 'money-entry.v1', owner)], 2, store));
+    // An ID is never locked while its record is being written.
+    await assertFails(commit(db(owner), owner, 'both', [money('m5', owner), marker('m5', 'void-money.v1', owner)], 2, store));
+  }
+});
+
+test('PH2: a locked ID takes no document, marker or not, and only in its store', async () => {
+  const [[bay, owner], [hai, haiOwner]] = await bothStores();
+  await assertSucceeds(commit(db(owner), owner, 'lock', [
+    marker('m1', 'void-money.v1', owner), marker('t1', 'void-return.v1', owner), marker('r1', 'void-receipt.v1', owner),
+  ], 1, bay));
+  const [, , bill] = receiptRecords('r1', 30000);
+  const pay = receiptRecords('r1', 30000)[4];
+  for (const [i, row] of [
+    money('m1', owner), money('m1', owner, 'expense'), money('m1', owner, 'salaryPay'), money('t1', owner),
+    ['businessEntries', {...bill[1], supplierId: ''}], pay,
+  ].entries()) {
+    await assertFails(commit(db(owner), owner, `late-${i}`, [row], 2, bay));
+  }
+  // Same IDs in the other store are untouched.
+  await assertSucceeds(commit(db(haiOwner), haiOwner, 'other', [money('m1', haiOwner)], 1, hai));
+});
+
+test('PH2: a request closed as never received cannot become a sale', async () => {
+  const [[bay, owner, sales], [hai, , haiSales]] = await bothStores();
+  const sale = (actor, id, requestId) => [
+    ['orders', {id, requestId, actor, customerId: '', status: 'Đã bán', total: 100, subtotal: 100, ship: 0, lines: [{name: 'Prime'}], payments: []}],
+    ['requests', {id: requestId, orderId: id}],
+  ];
+  await assertSucceeds(commit(db(owner), owner, 'abandon', [note('abandon-req1', owner)], 1, bay));
+  for (const uid of [owner, sales]) await assertFails(commit(db(uid), uid, 'late', sale(uid, 'DH1', 'req1'), 2, bay));
+  await assertSucceeds(commit(db(sales), sales, 'fresh', sale(sales, 'DH2', 'req2'), 2, bay));
+  await assertSucceeds(commit(db(haiSales), haiSales, 'other', sale(haiSales, 'DH1', 'req1'), 1, hai));
+  // A request the server holds cannot be closed as never received.
+  await assertFails(commit(db(owner), owner, 'abandon-held', [note('abandon-req2', owner)], 3, bay));
+});
+
+test('PH1/PH2: other stores, other roles and ordinary audit rows are unchanged', async () => {
+  const [[bay, owner, sales], [hai, haiOwner]] = await bothStores();
+  for (const uid of [haiOwner, 'driver', 'locked', 'unknown']) {
+    await assertFails(commit(db(uid), uid, 'cross', [marker('m1', 'void-money.v1', uid)], 1, bay));
+  }
+  await assertFails(commit(db(owner), owner, 'cross', [marker('m1', 'void-money.v1', owner)], 1, hai));
+  await assertSucceeds(commit(db(sales), sales, 'log', [note('log-1', sales), note('x-offline-1', sales)], 1, bay));
 });
 
