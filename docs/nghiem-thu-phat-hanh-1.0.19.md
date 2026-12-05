@@ -72,6 +72,8 @@ Bản để quay lui: bộ cài `release/installers/VLXD_App_Setup_1.0.18.exe`; 
 
 ## Trước khi cập nhật
 
+05/12 16:45: chủ duyệt sao lưu chỉ đọc. Lệnh dừng ở bước đăng nhập (`invalid_grant`: phiên Google ADC trên máy đã hết hiệu lực); không đọc được tài liệu nào, không tạo file. Chủ cần đăng nhập lại ADC bằng `gcloud auth application-default login` rồi chạy lại.
+
 - [ ] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục.
 - [ ] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`).
 - [ ] Ghi lại phiên bản Hosting đang chạy để quay lui (Rules đã ghi ở mục trên).
