@@ -72,10 +72,18 @@ Bản để quay lui: bộ cài `release/installers/VLXD_App_Setup_1.0.18.exe`; 
 
 ## Trước khi cập nhật
 
-05/12 16:45: chủ duyệt sao lưu chỉ đọc. Lệnh dừng ở bước đăng nhập (`invalid_grant`: phiên Google ADC trên máy đã hết hiệu lực); không đọc được tài liệu nào, không tạo file. Chủ cần đăng nhập lại ADC bằng `gcloud auth application-default login` rồi chạy lại.
+05/12 16:47: sao lưu chỉ đọc xong (chủ duyệt; lượt 16:45 dừng vì phiên ADC hết hiệu lực, chủ đăng nhập lại). Thư mục `D:\VLXD_Backups\vlxd-before-1.0.19-20261205-164716`, ngoài Git, chứa dữ liệu thật; hash từng file trong `SHA256.txt`. Không ghi gì vào production; billing tắt.
+
+| File | Nội dung | Đối chiếu |
+|---|---|---|
+| `bay-hai.json` | 43 nhật ký; hàng, đơn, khách, kho và chứng từ đều 0; revision 118 | checksum khớp; số tài liệu bằng máy chủ; revision không đổi |
+| `hai-soc.json` | 62 hàng, 294 nhật ký, 5 mã yêu cầu, 6 chứng từ sổ; còn lại 0; revision 136 | như trên |
+| `ho-so-tai-khoan.json` (bổ sung) | `users` 4, `accountAudit` 1, `hai-soc/members` 2, `hai-soc/accountAudit` 2 | checksum đọc lại và số tài liệu khớp |
+
+Không có trong bản sao: tài khoản và mật khẩu Firebase Auth, `superAdminControlSystem` (dữ liệu điều khiển Super Admin). File bổ sung không có lệnh khôi phục dựng sẵn. Lượt này chưa diễn tập khôi phục. Các bản sao cũ mà sổ ghi tại `D:\VLXD_Backups` (gồm bản trước reset 02/12) không còn trong thư mục này.
 
 - [ ] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục.
-- [ ] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`).
+- [x] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`). Làm lại nếu cửa hàng phát sinh nhiều giao dịch trước ngày cập nhật.
 - [ ] Ghi lại phiên bản Hosting đang chạy để quay lui (Rules đã ghi ở mục trên).
 
 ## Thứ tự cập nhật

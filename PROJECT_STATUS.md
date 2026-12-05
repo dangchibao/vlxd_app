@@ -62,7 +62,8 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Hồ sơ nghiệm thu, hash, thứ tự cập nhật (Rules trước), quay lui và danh sách thử thiết bị thật: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
 - Đã đóng gói để chủ kiểm tra: bản chính thức ở `release/1.0.19-chinh-thuc` (dùng lại, thêm bundle Super Admin mới), bản thử Web Emulator, Windows DEMO (dữ liệu riêng) và Super Admin Emulator ở `release/1.0.19-thu`; đường dẫn và cách mở trong hồ sơ trên. Chưa deploy, chưa cài.
 - 05/12: chủ kiểm tra bản thử DEMO/Emulator và báo **Đạt**.
-- Còn chờ chủ: thử ghi bằng 1.0.18 sau khi deploy Rules; kiểm Outbox, sao lưu; duyệt deploy Hosting và cài đặt; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
+- 05/12 16:47: sao lưu chỉ đọc production tại `D:/VLXD_Backups/vlxd-before-1.0.19-20261205-164716`: hai cửa hàng và hồ sơ tài khoản, checksum và số tài liệu khớp máy chủ, revision Bảy Hải 118, Hai Sóc 136. Chưa diễn tập khôi phục.
+- Còn chờ chủ: thử ghi bằng 1.0.18 sau khi deploy Rules; kiểm Outbox; duyệt deploy Hosting và cài đặt; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
