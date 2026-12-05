@@ -1,34 +1,21 @@
 # Nghiệm thu phát hành 1.0.19+20
 
-Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày 05/12: Rules 16:22, Web/PWA 1.0.19 16:52, cài Windows 1.0.19 trên máy này 16:56. Chủ cho push nhánh `n5a/money-entry` rồi push `main` lên GitHub (repo công khai). Chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày 05/12: Rules 16:22, Web/PWA 1.0.19 16:52, cài Windows 1.0.19 trên máy này 16:56. Chủ cho push nhánh `n5a/money-entry` rồi push `main` lên GitHub (repo công khai). Chủ duyệt và đã deploy Super Admin bản mở ghi.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
 
-## Super Admin — đã rà để chuẩn bị deploy, chưa deploy (05/12)
+## Super Admin (bước 5) — đã deploy bản mở ghi (05/12)
 
-Chỉ đọc: cấu hình công khai và tệp tĩnh của trang thật, danh sách deployment trên Cloudflare. Không deploy, không đăng nhập, không đọc hay ghi Firebase, không đổi mã.
+Chủ duyệt dựng gói mở ghi và deploy, bỏ qua kiểm thử bổ sung, dùng kết quả đã có (`verify` ngày 05/12 gồm bộ test Super Admin). Không đổi Rules, Web/PWA, Windows; không tạo giao dịch thử trên production.
 
-**Không được deploy nguyên bundle `VLXD_SuperAdmin_bundle_1.0.19`.** Bundle này khóa ghi (`RELEASE_READY=false`, mã `vlxd-admin-1.0.0-candidate`), trong khi trang thật đang mở ghi. Deploy nguyên trạng làm Super Admin chỉ còn xem.
-
-| | Đang chạy | Bundle 1.0.19 |
+| | Trước | Sau |
 |---|---|---|
-| Deployment | `73db3f63-a6cb-42b0-b3a2-b74644d2057d` (khoảng 03/12, nguồn ghi `bf9ae46`) | chưa deploy |
-| Ghi dữ liệu | mở (`readOnly=false`, `vlxd-admin-1.0.0`) | khóa |
-| Số lệnh | 70 | 71 khi mở ghi (thêm `business.quoteRestore`; `business.fundOpen`, `business.fundClose` đổi định nghĩa) |
-| Tệp tĩnh trùng trang thật | — | 8/16 |
+| Deployment | `73db3f63-a6cb-42b0-b3a2-b74644d2057d` | `36e5bed0-eb45-40ea-9b85-627858f59e28` (nguồn `2e8af5a`) |
+| Cấu hình công khai | `vlxd-admin-1.0.0`, mở ghi, 70 lệnh | `vlxd-admin-1.0.0`, mở ghi, 71 lệnh (thêm `business.quoteRestore`) |
 
-- `73db3f63` chưa có trong sổ trước lượt này. So với gói đã lưu của `497e175c` (`.qa/admin-mobile/pages-production`), 15/16 tệp tĩnh trùng; `style.css` đang chạy có thêm một khối CSS bảng trên màn rộng, khối này đã có trong repo. Worker của `73db3f63` không đối chiếu được; máy này không có gói đúng của nó.
-- Deploy sẽ đưa lên lần đầu các thay đổi từ sau bản đang chạy: giao diện (xuất CSV, xem lại thay đổi, nhóm phiếu nhập nhà cung cấp, khôi phục báo giá, mã chứng từ dễ đọc) và domain Dart 1.0.19.
-- Bản cũ bật `RELEASE_READY=true`, `vlxd-admin-1.0.0` bằng cách thay hai dòng trong `_worker.js` của gói deploy; repo vẫn giữ khóa. Giữ đúng mã `vlxd-admin-1.0.0`, mã khác sẽ không khớp marker mở ghi (marker không đọc lại trong lượt này).
-- Tên biến môi trường mà Worker mới đọc trùng Worker của `497e175c`; không thấy cần thêm biến hay secret.
-- So `bf9ae46` với mã hiện tại, không thấy trường lưu mới trong `ShopData`/`Product`. Worker đang chạy có thể cũ hơn `bf9ae46` (tệp tĩnh live khác commit này), nên phép so chưa phủ hết. Chưa chạy thử Super Admin đang chạy trên dữ liệu do app 1.0.19 ghi.
-
-Đã kiểm bundle khóa trong runtime Cloudflare tại máy (`wrangler pages dev`, chỉ loopback, cấu hình giả): trang và `app.js` trả 200; sai host hoặc Origin 403; đường dẫn lạ 404; POST ghi 503 `RELEASE_LOCKED`; thiếu danh sách quản trị 503. `verify` ngày 05/12 đã gồm bộ test Super Admin, không chạy lại.
-
-Còn thiếu trước khi deploy:
-
-- Chủ đồng ý dựng gói mở ghi, rồi đồng ý deploy riêng.
-- Gói mở ghi chưa dựng, chưa kiểm. Đăng nhập bằng tài khoản thật và ghi qua HTTPS bằng mã mới chưa nghiệm thu; Super Admin ghi bằng tài khoản dịch vụ nên Firestore Rules không chặn lỗi của nó.
-- Điều kiện trong `release-policy.mjs` và `docs/super_admin/GO_LIVE.md` (thiết bị thật, diễn tập khôi phục, quyền và xoay khóa) chưa đóng. `GO_LIVE.md` còn ghi marker có hạn 27/11, cũ hơn trang đang chạy.
-- Bản sao lưu 16:47 không gồm `superAdminControlSystem` và Auth; sao lưu lại nếu đã phát sinh giao dịch.
+- Gói: `.qa/release-1.0.19/admin-pages-production` (ngoài Git, hash ở `admin-pages-production.SHA256.txt` cạnh đó). Chép từ bundle 1.0.19, chỉ `_worker.js` khác: `RELEASE_READY=true`, `RELEASE_ID="vlxd-admin-1.0.0"`. **Mã nguồn giữ khóa** (`RELEASE_READY=false`); dựng lại bundle từ nguồn luôn ra bản khóa ghi, không deploy nguyên trạng.
+- Trước deploy: gói khởi động được trong runtime Cloudflare tại máy (loopback, cấu hình giả, chưa bật biến cho ghi).
+- Sau deploy: trang trả 200, 16/16 tệp tĩnh trùng gói, màn đăng nhập hiện chế độ quản trị dữ liệu thật. **Đăng nhập: chờ chủ xác nhận** (không nhập mật khẩu thay chủ).
+- Sao lưu chỉ đọc trước deploy: `D:\VLXD_Backups\vlxd-before-superadmin-1.0.19-20261205-171119` (ngoài Git, dữ liệu thật): `bay-hai.json` (revision 118, 43 nhật ký), `hai-soc.json` (revision 136, 62 hàng, 294 nhật ký, 5 mã yêu cầu, 6 chứng từ sổ), `ho-so-tai-khoan.json`, `super-admin.json` (2 tài liệu điều khiển). Checksum và số tài liệu khớp máy chủ. Marker mở ghi đọc được: `vlxd-admin-1.0.0`, bật, không hạn, đủ hai cửa hàng. Không gồm Firebase Auth; chưa diễn tập khôi phục.
+- Chưa kiểm, chủ chấp nhận khi duyệt: ghi qua HTTPS bằng mã mới; xuất CSV và khôi phục báo giá trên trang thật; Super Admin trên dữ liệu do app 1.0.19 ghi. Super Admin ghi bằng tài khoản dịch vụ nên Firestore Rules không chặn lỗi của nó. Điều kiện thiết bị thật, diễn tập khôi phục, quyền và xoay khóa trong `docs/super_admin/GO_LIVE.md` chưa đóng; tài liệu đó còn ghi trạng thái cũ ngày 27/11.
 
 Quay lui: Cloudflare dashboard → Workers & Pages → `vlxd-admin` → Deployments → `73db3f63` → Rollback to this deployment. Quay lui chỉ đổi mã, không hoàn dữ liệu đã ghi. Khóa ghi khẩn cấp theo `GO_LIVE.md` (đặt `enabled=false` ở `superAdminControlSystem/rollout`) là một thao tác ghi production, cần duyệt riêng.
 
@@ -78,7 +65,7 @@ Thư mục `D:\app\vlxd_app\release\1.0.19-chinh-thuc`, hash trong `SHA256.txt`.
 |---|---|---|
 | Windows | `VLXD_App_Setup_1.0.19.exe` | Chạy là ghi đè bản 1.0.18 đang dùng |
 | Web/PWA | `VLXD_Web_1.0.19.zip` (manifest `FA67A49ACAF3210FF726A0AB`) | Đã deploy Hosting 05/12 |
-| Super Admin | `VLXD_SuperAdmin_bundle_1.0.19.zip` (kèm thư mục giải nén cùng tên) | Bundle dựng mới, khóa `RELEASE_READY=false`, chưa deploy; không deploy nguyên trạng (xem mục Super Admin) |
+| Super Admin | `VLXD_SuperAdmin_bundle_1.0.19.zip` (kèm thư mục giải nén cùng tên) | Bundle khóa `RELEASE_READY=false`, không deploy nguyên trạng; bản đã deploy là gói mở ghi ở mục Super Admin |
 
 ### Đã mở thử
 
