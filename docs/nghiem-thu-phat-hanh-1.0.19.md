@@ -2,6 +2,42 @@
 
 Chuẩn bị ngày 05/12/2026. **Rules đã deploy 05/12 16:22 (chủ duyệt). Chưa push, chưa deploy Hosting, chưa cài app mới.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
 
+## Gói để chủ kiểm tra trực tiếp (05/12)
+
+Mã ứng dụng không đổi từ lúc đóng gói, nên bản chính thức dùng lại; chỉ dựng thêm bản thử và bundle Super Admin. Mọi gói nằm ngoài Git.
+
+### Bản thử (an toàn để mở)
+
+| Phần | Cách mở | Dữ liệu |
+|---|---|---|
+| Web/PWA (Emulator) | Nhấp đúp `D:\app\vlxd_app\release\1.0.19-thu\Mo-Web-thu.cmd`, chờ dòng "Mở:", vào `http://127.0.0.1:7419/` bằng Chrome/Edge | Hai cửa hàng mẫu, đăng nhập thật trên Emulator |
+| Windows DEMO, chạy luôn | `D:\app\vlxd_app\release\1.0.19-thu\windows-demo\vlxd_app.exe` | Một cửa hàng mẫu, chọn vai trò Chủ/Nhân viên, không Firebase |
+| Windows DEMO, bộ cài | `D:\app\vlxd_app\release\1.0.19-thu\VLXD_DEMO_Setup_1.0.19.exe` (cài thành "VLXD DEMO", thư mục riêng) | Như trên |
+| Super Admin (Emulator) | Nhấp đúp `D:\app\vlxd_app\release\1.0.19-thu\Mo-SuperAdmin-thu.cmd`, vào `http://127.0.0.1:8808/` | Dữ liệu mẫu hai cửa hàng |
+
+- Tài khoản và mật khẩu thử hiện trong cửa sổ lệnh. Ctrl+C để tắt. Web thử và Super Admin thử dùng chung cổng Emulator: mở lần lượt. Mỗi lần mở, dữ liệu Emulator được nạp lại từ đầu.
+- Web thử cần mạng ở lần tải đầu (SDK tĩnh từ `www.gstatic.com`). Nút "Super Admin" ở màn chọn cửa hàng của bản này mở trang **thật**: đừng bấm.
+- Gửi Outbox thủ công trên Web thử: đăng nhập, F12 → Network → Offline, "Lưu đơn offline", bật mạng lại, mở "Trạng thái đồng bộ" rồi gửi.
+- Thử F06: chọn số lượng lớn hơn tồn (Bảy Hải có "Gạch demo hết tồn"), nhập lý do, xác nhận, xem "Nhật ký".
+- Windows DEMO lưu dữ liệu ở `%APPDATA%\vn.bayhai\vlxdDEMO`, tách khỏi bản đang dùng; không có đăng nhập, Outbox. Không dựng bản Windows nối Emulator vì chưa xác minh được là không đụng phiên đăng nhập đã lưu của bản đang dùng.
+- Super Admin thử chạy từ mã nguồn hiện tại với bộ Rules ứng viên riêng của nó, không phải Rules production.
+
+### Bản chính thức (chưa dùng lúc này)
+
+Thư mục `D:\app\vlxd_app\release\1.0.19-chinh-thuc`, hash trong `SHA256.txt`. Các bản này nối Firebase **thật**.
+
+| Gói | File | Ghi chú |
+|---|---|---|
+| Windows | `VLXD_App_Setup_1.0.19.exe` | Chạy là ghi đè bản 1.0.18 đang dùng |
+| Web/PWA | `VLXD_Web_1.0.19.zip` (manifest `FA67A49ACAF3210FF726A0AB`) | Chưa deploy Hosting |
+| Super Admin | `VLXD_SuperAdmin_bundle_1.0.19.zip` (kèm thư mục giải nén cùng tên) | Bundle dựng mới, khóa `RELEASE_READY=false`, chưa deploy |
+
+### Đã mở thử
+
+Web thử: chủ vào Bảy Hải, nhân viên bán hàng vào Hai Sóc tới màn Bán hàng, không phản hồi ngoài `127.0.0.1` và SDK tĩnh. Windows DEMO bản chạy luôn mở được; 7 file dữ liệu của bản đang dùng không đổi. Super Admin thử đăng nhập được. Bộ cài DEMO và bundle Super Admin chưa cài, chưa triển khai. Không chạy lại bộ test.
+
+Hash bản thử: bộ cài DEMO `D1128765ACF1C43DA26CC8F2B156956AD7155BEA83495BE938F00B230BB653E4`; Web thử manifest `0C561882662A2FD2E3175486` (gửi Outbox thủ công). Dựng lại bản thử: `release\1.0.19-thu\_dung\dung-ban-thu.ps1`.
+
 ## Deploy Rules (bước 1) — xong
 
 - Trước: ruleset `0ef0010b-b434-4939-b17e-0c7c0f4b17e7`, trùng bản lưu lúc phát hành 1.0.17. Sau: `aea740f5-0798-42d9-b024-b6e476761fd5`, đọc lại trùng `firestore.rules` trong repo. Billing vẫn tắt. Chỉ deploy Rules; không đọc hay ghi dữ liệu cửa hàng.

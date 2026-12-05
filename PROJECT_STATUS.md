@@ -60,7 +60,8 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 
 - Số bản 1.0.19+20. Đã dựng gói Web (manifest `FA67A49ACAF3210FF726A0AB`) và bộ cài Windows, tắt tự gửi Outbox; gói Web mở và tải lại khi mất máy chủ web 4/4 với Auth/Firestore bị chặn.
 - Hồ sơ nghiệm thu, hash, thứ tự cập nhật (Rules trước), quay lui và danh sách thử thiết bị thật: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
-- Còn chờ chủ: thử ghi bằng 1.0.18 sau khi deploy Rules; kiểm Outbox, sao lưu; duyệt deploy Hosting và cài đặt; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
+- Đã đóng gói để chủ kiểm tra: bản chính thức ở `release/1.0.19-chinh-thuc` (dùng lại, thêm bundle Super Admin mới), bản thử Web Emulator, Windows DEMO (dữ liệu riêng) và Super Admin Emulator ở `release/1.0.19-thu`; đường dẫn và cách mở trong hồ sơ trên. Chưa deploy, chưa cài.
+- Còn chờ chủ: kết quả kiểm tra bản thử; thử ghi bằng 1.0.18 sau khi deploy Rules; kiểm Outbox, sao lưu; duyệt deploy Hosting và cài đặt; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
