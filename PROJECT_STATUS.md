@@ -66,7 +66,8 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - 05/12: chủ kiểm tra bản thử DEMO/Emulator và báo **Đạt**.
 - 05/12 16:47: sao lưu chỉ đọc production tại `D:/VLXD_Backups/vlxd-before-1.0.19-20261205-164716`: hai cửa hàng và hồ sơ tài khoản, checksum và số tài liệu khớp máy chủ, revision Bảy Hải 118, Hai Sóc 136. Chưa diễn tập khôi phục.
 - 05/12: chủ báo "Trạng thái đồng bộ" trên các máy đã trống. Đối chiếu chỉ đọc: Hosting đang phục vụ `0e2bf9e8f7104521`, trùng gói 1.0.18 đã lưu.
-- Còn chờ chủ: nghiệm thu trên bản mới (đăng nhập, ghi thao tác thật mỗi cửa hàng, PWA nhận bản mới, máy in); duyệt cài bộ cài Windows. Super Admin chưa deploy. Chưa dựng APK/iOS.
+- 05/12: chủ báo bản Web mới trên máy thật **chạy tốt** (đăng nhập và ghi ở cả hai cửa hàng).
+- Còn chờ chủ: duyệt cài bộ cài Windows; nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Super Admin chưa deploy. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 

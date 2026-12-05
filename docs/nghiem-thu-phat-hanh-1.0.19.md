@@ -9,6 +9,7 @@ Chuẩn bị ngày 05/12/2026. **Đã deploy (chủ duyệt từng bước): Rul
 - Deploy khi chủ chưa xác nhận bản 1.0.18 ghi được sau khi đổi Rules.
 - Chưa kiểm: đăng nhập và ghi dữ liệu trên bản mới, PWA đã cài trên điện thoại tự nhận bản mới.
 - Quay lui Web: lệnh ở mục "Trước khi cập nhật".
+- **Nghiệm thu của chủ, 05/12:** trên máy thật, chủ báo "Chạy tốt" cho câu hỏi bản Web mới đăng nhập và ghi được ở cả hai cửa hàng. Không ghi chi tiết thao tác; máy in, PWA cài đặt, gửi tay khi mất mạng và đơn vượt tồn chưa được báo riêng.
 
 ## Gói để chủ kiểm tra trực tiếp (05/12)
 
