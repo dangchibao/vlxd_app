@@ -211,6 +211,30 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     return actions.close(id, reason);
   });
 
+  /// Chủ cửa hàng đóng một đơn máy chủ không có và không còn lối ra khác.
+  Future<void> _abandon(String id) => _act(() async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _ReasonDialog(
+        title: 'Đóng đơn chưa có trên máy chủ',
+        fieldLabel: 'Đã xử lý thế nào',
+        fieldKey: ValueKey('abandon-offline-reason'),
+        confirmKey: ValueKey('confirm-offline-abandon'),
+        confirmLabel: 'Khóa mã và đóng',
+        children: [
+          Text(
+            'Chỉ đóng khi máy chủ không có đơn này. Mã đơn bị khóa nên các lần '
+            'gửi cũ không ghi được nữa. Không tạo hóa đơn, không đổi tồn kho '
+            'hay tiền. Nếu hàng đã giao hoặc tiền đã thu, phải lập đơn mới.',
+          ),
+          SizedBox(height: 8),
+        ],
+      ),
+    );
+    if (reason == null || !mounted) return null;
+    return Get.find<ManualOutbox>().abandon(id, reason);
+  });
+
   Future<void> _cancel(String id) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -631,6 +655,8 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       ? 'Đã đối chiếu và đóng'
       : OutboxRepository.isLocked(row)
       ? 'Đã khóa mã và đóng'
+      : OutboxRepository.isAbandoned(row)
+      ? 'Đã đóng, không có trên máy chủ'
       : _statusText(row.status);
 
   String _statusText(String status) => switch (status) {
@@ -783,7 +809,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                       !OutboxRepository.isConflict(operation))
                     const Text(
                       'Đơn bán âm không gửi lại từ đây. Máy chủ chưa có đơn thì '
-                      'bản ghi được giữ nguyên.',
+                      'chủ cửa hàng có thể đóng bản ghi, rồi lập đơn mới nếu cần.',
                     ),
                   const SizedBox(height: 8),
                   const Text(
@@ -817,6 +843,17 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                         _retry(operation);
                       },
                 child: Text(_sendLabel(operation)),
+              ),
+            if (_canAct && _isOwner && ManualOutbox.canAbandon(operation))
+              TextButton(
+                key: const ValueKey('abandon-offline-order'),
+                onPressed: verifying
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _abandon(operation.id);
+                      },
+                child: const Text('Đóng đơn chưa có'),
               ),
             if (_canAct && _isOwner && ManualOutbox.canClose(operation))
               TextButton(

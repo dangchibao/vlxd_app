@@ -171,6 +171,18 @@ void main() {
     createdAt: DateTime.now().toUtc(),
   );
 
+  /// The sale of [held] written into [data], as any send of it would.
+  void write(ShopData data, OfflineCheckoutCommand held) => data.checkout(
+    requestId: held.requestId,
+    lines: [for (final line in held.lines) CartLine(line.productId, line.area)],
+    customerId: held.customerId,
+    paid: held.paid,
+    ship: held.ship,
+    hold: held.hold,
+    negativeReason: held.negativeReason,
+    actor: _owner,
+  );
+
   /// An online sale whose commit never reached the server.
   Future<String> lostSale() async {
     shop.addCart(shop.data.product(_product), 14400);
@@ -543,6 +555,86 @@ void main() {
       expect(await outbox.hasUnsettledOperations(), isTrue);
       expect(reconciliations(), 0);
     });
+
+    Future<void> stuck() async {
+      await outbox.enqueueCheckout(
+        command('neg', negativeReason: 'Hàng về mai'),
+      );
+      await outbox.markFailed('neg', 'unverified: x');
+    }
+
+    test(
+      'Chủ đóng đơn máy chủ không có: khóa mã, giữ nội dung, hết khóa máy',
+      () async {
+        await stuck();
+        final payload = (await outbox.getById('neg'))!.payloadJson;
+        final before = stock();
+        final orders = server.state.orders.length;
+
+        await expectLater(tab().abandon('neg', 'ngắn'), throwsArgumentError);
+        server.reachable = false;
+        await expectLater(tab().abandon('neg', reason), throwsStateError);
+        server.reachable = true;
+        await tab().abandon('neg', reason);
+
+        final row = (await outbox.getById('neg'))!;
+        expect(OutboxRepository.isAbandoned(row), isTrue);
+        expect(row.payloadJson, payload);
+        expect(await outbox.hasUnsettledOperations(), isFalse);
+        expect(
+          server.state.audit.where((a) => a['id'] == 'abandon-neg'),
+          hasLength(1),
+        );
+        expect(server.state.orders.length, orders);
+        expect(stock(), before);
+
+        // A send of the old ID that arrives, or is retried, afterwards.
+        final late = server.state.copy();
+        expect(
+          () => write(late, OfflineCheckoutCommand.decode(payload)),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('đã đóng mã'),
+            ),
+          ),
+        );
+        expect(late.orders.length, orders);
+      },
+    );
+
+    test(
+      'Đơn đã có trên máy chủ thì không đóng; nhân viên không đóng được',
+      () async {
+        final id = await lostSale();
+        final row = (await outbox.getById(id))!;
+        expect(ManualOutbox.canAbandon(row), isTrue);
+
+        final data = server.state.copy();
+        final held = OfflineCheckoutCommand.decode(row.payloadJson);
+        expect(
+          () => ManualOutbox.recordAbandonment(
+            data,
+            const Actor('employee-001', Role.sales),
+            held,
+            reason: reason,
+          ),
+          throwsStateError,
+        );
+        write(data, held);
+        expect(
+          () => ManualOutbox.recordAbandonment(
+            data,
+            _owner,
+            held,
+            reason: reason,
+          ),
+          throwsStateError,
+        );
+        expect(data.audit.where((a) => a['id'] == 'abandon-$id'), isEmpty);
+      },
+    );
 
     test('Từng là Cần đối chiếu nhưng máy chủ không còn thấy: giữ bản ghi', () async {
       final id = await conflict();

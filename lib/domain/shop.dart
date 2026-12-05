@@ -1076,6 +1076,14 @@ class ShopData {
     if (paymentMethod != null && !['cash', 'bank'].contains(paymentMethod)) {
       throw ArgumentError('Phương thức thanh toán không hợp lệ.');
     }
+    // An owner closed this ID while the server held nothing for it: a send that
+    // is still travelling or being retried must not create the sale afterwards.
+    if (audit.any((row) => row['id'] == 'abandon-$requestId')) {
+      throw StateError(
+        'Chủ cửa hàng đã đóng mã đơn này khi máy chủ chưa có đơn. Mã không còn '
+        'ghi được.',
+      );
+    }
     final existing = orders.where((o) => o['requestId'] == requestId);
     if (existing.isNotEmpty) return existing.first;
     if (requestId.isEmpty || lines.isEmpty || paid < 0 || ship < 0) {

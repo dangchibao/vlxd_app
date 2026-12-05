@@ -44,6 +44,13 @@ class OutboxRepository {
       row.status == 'cancelled' &&
       row.lastError?.startsWith(reconciledPrefix) == true;
 
+  /// A sale a person closed while the server held nothing for it.
+  static const abandonedPrefix = 'abandoned:';
+
+  static bool isAbandoned(PendingOperation row) =>
+      row.status == 'cancelled' &&
+      row.lastError?.startsWith(abandonedPrefix) == true;
+
   /// Records the exact checkout BEFORE it is sent online, so that it survives a
   /// crash or a lost reply. Stored as `failed`: never dispatched on its own and
   /// never cancellable; only a server check or a reviewed resend changes it.
@@ -198,6 +205,31 @@ class OutboxRepository {
               );
       return changed == 1 ? await getById(expected.id) : null;
     });
+  }
+
+  /// Closes a sale after the server has accepted that its ID is closed. The
+  /// content stays on the device; it is never reported as synced.
+  Future<bool> closeAbandoned(PendingOperation expected, String note) async {
+    if (expected.status != 'failed' ||
+        expected.operationType != 'checkout.v1' ||
+        isConflict(expected)) {
+      return false;
+    }
+    final changed =
+        await (db.update(db.pendingOperations)..where(
+              (t) =>
+                  t.id.equals(expected.id) &
+                  t.status.equals('failed') &
+                  t.attempts.equals(expected.attempts) &
+                  t.payloadJson.equals(expected.payloadJson),
+            ))
+            .write(
+              PendingOperationsCompanion(
+                status: const Value('cancelled'),
+                lastError: Value('$abandonedPrefix $note'),
+              ),
+            );
+    return changed == 1;
   }
 
   /// Closes a reviewed record that must not be sent. The record and its payload

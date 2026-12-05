@@ -53,6 +53,14 @@ class ManualOutbox {
       OfflineBookOperation.lockable(row.operationType) &&
       row.status == 'failed';
 
+  /// A sale that has no other way out: its result was never confirmed and it
+  /// cannot be dropped, for instance a refused resend or a negative-stock sale.
+  static bool canAbandon(PendingOperation row) =>
+      row.operationType == 'checkout.v1' &&
+      row.status == 'failed' &&
+      !OutboxRepository.isConflict(row) &&
+      !OutboxRepository.canCancel(row);
+
   static void _requireOwner(
     Actor? actor, [
     String message = 'Chỉ chủ cửa hàng được kết thúc đối chiếu.',
@@ -218,6 +226,94 @@ class ManualOutbox {
     } finally {
       shop.noteOutboxChanged();
     }
+  }
+
+  /// Owner only. Closes a sale the server does not hold. The server first
+  /// accepts a marker under this sale's ID, in the same transaction that finds
+  /// no invoice for it; every later or still travelling send is then refused.
+  /// The local cart can start again under a new ID.
+  Future<String> abandon(String id, String reason) async {
+    final uid = _session();
+    const ownerOnly = 'Chỉ chủ cửa hàng được đóng đơn chưa có trên máy chủ.';
+    _requireOwner(shop.actor, ownerOnly);
+    final note = reason.trim();
+    if (note.length < minimumReason) {
+      throw ArgumentError('Ghi rõ đã xử lý thế nào (ít nhất $minimumReason ký tự).');
+    }
+    final row = await _owned(id, uid);
+    if (!canAbandon(row)) {
+      throw StateError('Giao dịch này không được đóng theo cách này.');
+    }
+    final command = OfflineCheckoutCommand.decode(row.payloadJson);
+    try {
+      switch (await reconciler.reconcile(id)) {
+        case ReconcileResult.confirmed:
+          return 'Máy chủ đã có đơn này. Đã xác nhận, không đóng.';
+        case ReconcileResult.conflict:
+          throw StateError(
+            'Máy chủ có đơn cùng mã nhưng nội dung khác. Dùng "Kết thúc đối chiếu".',
+          );
+        case ReconcileResult.notFound:
+          break;
+        case ReconcileResult.uncertain:
+        case ReconcileResult.unsupported:
+          throw StateError(
+            'Chưa đọc được dữ liệu trên máy chủ. Hãy thử lại khi có mạng.',
+          );
+      }
+      final current = await _owned(id, uid);
+      if (!canAbandon(current)) {
+        throw StateError('Giao dịch đã thay đổi. Hãy mở lại danh sách.');
+      }
+      _requireOwner(await readServerActor(uid), ownerOnly);
+      _session(expected: uid);
+      await shop.change(
+        (data, actor) => recordAbandonment(data, actor, command, reason: note),
+      );
+      if (!await outbox.closeAbandoned(
+        current,
+        '${DateTime.now().toUtc().toIso8601String()} $note',
+      )) {
+        throw StateError(
+          'Máy chủ đã đóng mã đơn nhưng bản trên máy vừa đổi. Mở lại và kiểm tra.',
+        );
+      }
+      return 'Đã đóng đơn chưa có trên máy chủ. Mã này không còn ghi được; nội '
+          'dung vẫn lưu trên máy. Nếu hàng đã giao hoặc tiền đã thu, hãy lập '
+          'đơn mới.';
+    } finally {
+      shop.noteOutboxChanged();
+    }
+  }
+
+  /// Adds the closing marker for [command] once, only while the server holds no
+  /// invoice for it. Changes no money, stock or invoice.
+  static void recordAbandonment(
+    ShopData data,
+    Actor actor,
+    OfflineCheckoutCommand command, {
+    required String reason,
+  }) {
+    _requireOwner(actor, 'Chỉ chủ cửa hàng được đóng đơn chưa có trên máy chủ.');
+    if (actor.id != command.actorId) {
+      throw StateError('Tài khoản đăng nhập không khớp người tạo đơn.');
+    }
+    if (data.orders.any((o) => o['requestId'] == command.requestId)) {
+      throw StateError('Máy chủ vừa có đơn này. Kiểm tra lại.');
+    }
+    final marker = 'abandon-${command.requestId}';
+    if (data.audit.any((row) => row['id'] == marker)) return;
+    data.audit.insert(0, {
+      'id': marker,
+      'actor': actor.id,
+      if (actor.displayName?.trim().isNotEmpty == true)
+        'actorName': actor.displayName!.trim(),
+      'action': 'Đóng đơn chưa có trên máy chủ',
+      'target': command.requestId,
+      'detail': 'Lý do: $reason. Bản trên máy (không ghi vào sổ): '
+          '${command.encode()}',
+      'at': DateTime.now().toUtc().toIso8601String(),
+    });
   }
 
   /// Reads the server for the comparison shown before closing a record.
