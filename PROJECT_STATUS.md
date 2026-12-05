@@ -74,6 +74,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - 05/12: chủ báo "Trạng thái đồng bộ" trên các máy đã trống. Đối chiếu chỉ đọc: Hosting đang phục vụ `0e2bf9e8f7104521`, trùng gói 1.0.18 đã lưu.
 - 05/12: chủ báo bản Web mới trên máy thật **chạy tốt** (đăng nhập và ghi ở cả hai cửa hàng).
 - 05/12: chủ báo bản Windows mới **chạy tốt** (đăng nhập và dùng ở cả hai cửa hàng).
+- 05/12 rà Super Admin (chỉ đọc, chưa deploy): trang thật là deployment `73db3f63` (chưa từng ghi sổ), **đang mở ghi** `vlxd-admin-1.0.0`, 70 lệnh. Bundle 1.0.19 khóa ghi, **không deploy nguyên trạng**. Bundle khóa chạy được trong runtime Cloudflare tại máy. Điều kiện còn thiếu và quay lui ở hồ sơ nghiệm thu.
 - Còn chờ chủ: nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Super Admin chưa deploy. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
