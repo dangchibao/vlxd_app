@@ -124,8 +124,9 @@ void main() {
     // 1. Khởi tạo hai Firebase client thử nghiệm.
     final first = await Firebase.initializeApp(options: options);
 
+    // A fixed name would reuse the local cache of an earlier emulator run.
     final second = await Firebase.initializeApp(
-      name: 'emulator-second',
+      name: 'emulator-second-${DateTime.now().microsecondsSinceEpoch}',
       options: options,
     );
 
@@ -164,6 +165,9 @@ void main() {
 
     dbA.useFirestoreEmulator('127.0.0.1', emulatorFirestorePort);
     dbB.useFirestoreEmulator('127.0.0.1', emulatorFirestorePort);
+    // The default app keeps a disk cache between runs, including writes still
+    // queued for an emulator that is gone. It belongs to the demo project only.
+    await dbA.clearPersistence();
 
     final repoA = FirestoreRepository(dbA);
     final repoB = FirestoreRepository(dbB);
@@ -647,7 +651,10 @@ void main() {
 
   testWidgets('administrative deletion survives offline reconnect and reload', (tester) async {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: options);
-    final app = await Firebase.initializeApp(name: 'admin-reconnect', options: options);
+    final app = await Firebase.initializeApp(
+      name: 'admin-reconnect-${DateTime.now().microsecondsSinceEpoch}',
+      options: options,
+    );
     final auth = FirebaseAuth.instanceFor(app: app);
     final firestore = FirebaseFirestore.instanceFor(app: app);
     final repository = FirestoreRepository(firestore);
