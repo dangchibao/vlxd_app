@@ -184,6 +184,7 @@ OfflineBookOperation _receipt(
     paidDate: paidDate ?? BusinessLedger.today(),
     fundChecks: BusinessLedger.fundChecks(d, method),
     createdAt: DateTime.now().toUtc(),
+    stockCounts: OfflineBookOperation.stockCountsOf(d, _product),
   );
 }
 
@@ -293,6 +294,44 @@ void main() {
     server.net = ReceiptNet.ok;
     return command;
   }
+
+  test('Mã hàng được kiểm kho sau khi lập phiếu: gửi lại bị từ chối', () async {
+    final command = await loseReply(net: ReceiptNet.lostNoReply);
+    final lot = server.state
+        .product(_product)
+        .lots
+        .firstWhere((l) => (l['reserved'] as int) == 0);
+    BusinessLedger.count(
+      server.state,
+      _owner,
+      id: 'kiem-1',
+      productId: _product,
+      lotId: '${lot['id']}',
+      actual: (lot['area'] as int) + 14400,
+      expected: lot['area'] as int,
+      reason: 'kiểm kho thử',
+      damage: false,
+    );
+    server.revision++;
+    final before = _books(server.state);
+
+    await expectLater(
+      manual().send(command.id),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('kiểm kho'),
+        ),
+      ),
+    );
+
+    expect(_books(server.state), before);
+    expect(
+      await manual().lockReceipt(command.id, 'Đã tính hàng khi kiểm kho'),
+      contains('Đã khóa mã'),
+    );
+  });
 
   group('Nội dung phiếu', () {
     for (final paid in [0, 30000, 144000]) {

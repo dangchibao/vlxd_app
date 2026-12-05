@@ -1260,6 +1260,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                         paidDate: BusinessLedger.today(),
                         fundChecks: BusinessLedger.fundChecks(shop.data, method),
                         createdAt: DateTime.now().toUtc(),
+                        stockCounts: OfflineBookOperation.stockCountsOf(shop.data, p.id),
                       ),
                     );
                   } else if (shop.isLive) {
@@ -1278,6 +1279,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                         unit: p.unit,
                         secondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
                         date: date,
+                        stockCounts: OfflineBookOperation.stockCountsOf(shop.data, p.id),
                       ),
                     );
                   } else {

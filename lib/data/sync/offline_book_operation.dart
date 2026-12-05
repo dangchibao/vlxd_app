@@ -54,6 +54,10 @@ class OfflineBookOperation {
   final String? paidDate;
   final DateTime? createdAt;
 
+  /// Receipts: how many stock counts the product's lots had when the slip was
+  /// made. Absent in records stored before this was kept.
+  final int? stockCounts;
+
   /// [money] only.
   final MoneyEntry? entry;
 
@@ -80,6 +84,7 @@ class OfflineBookOperation {
     this.paidDate,
     this.fundChecks,
     this.createdAt,
+    this.stockCounts,
     this.entry,
     this.slip,
   });
@@ -150,6 +155,11 @@ class OfflineBookOperation {
 
   bool get resendable => entry?.resendable ?? true;
 
+  static int stockCountsOf(ShopData d, String productId) => ReturnSlip.lotCounts(
+    d,
+    [for (final lot in d.product(productId).lots) '${lot['id']}'],
+  ).values.fold(0, (sum, count) => sum + count);
+
   bool get isReceipt =>
       type == receipt || type == linkedReceipt || type == paidReceipt;
 
@@ -178,6 +188,7 @@ class OfflineBookOperation {
     if (type == payment && expectedRefund != 0)
       'expectedRefund': expectedRefund,
     if (isReceipt) ...{
+      if (stockCounts != null) 'stockCounts': stockCounts,
       'cost': cost,
       'ratio': ratio,
       'unit': unit,
@@ -252,6 +263,7 @@ class OfflineBookOperation {
       date: json['date'] is String
           ? DateTime.parse(json['date'] as String)
           : null,
+      stockCounts: json['stockCounts'] as int?,
       paid: json['paid'] as int?,
       paidDate: json['paidDate'] as String?,
       fundChecks: json['fundChecks'] as int?,
@@ -307,6 +319,14 @@ class OfflineBookOperation {
           date == null) {
         throw StateError(
           'Sản phẩm hoặc quy đổi đã đổi. Cần đối chiếu phiếu nhập.',
+        );
+      }
+      // A count made after the slip may already include these goods.
+      if (stockCounts != null && stockCounts != stockCountsOf(data, target)) {
+        throw StateError(
+          'Mã hàng này đã được kiểm kho sau khi lập phiếu nhập, số hàng có thể '
+          'đã được tính. Phiếu không được ghi; kiểm lại tồn, nếu còn thiếu thì '
+          'bỏ hoặc khóa phiếu này rồi lập phiếu mới.',
         );
       }
       if (type == paidReceipt) {

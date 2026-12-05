@@ -159,9 +159,9 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     return 'Phiếu ${_receiptCode(command)} được gửi đúng nội dung đã lưu: giữ mã, '
         'ngày nhập ${_day(command.date)}'
         '${command.paid! > 0 ? ', ngày chi ${_isoDay(command.paidDate!)}' : ''}. '
-        'Máy chủ được kiểm tra trước: nếu đã có thì không ghi thêm.\n\n'
-        'Không gửi nếu bạn đã nhập tay phiếu này, hoặc số hàng đã được tính '
-        'trong một lần kiểm kho sau khi lập phiếu.';
+        'Máy chủ được kiểm tra trước: nếu đã có thì không ghi thêm. Phiếu không '
+        'được ghi nếu mã hàng đã được kiểm kho sau khi lập phiếu.\n\n'
+        'Không gửi nếu bạn đã nhập tay phiếu này.';
   }
 
   Future<void> _retry(PendingOperation row) => _act(() async {
