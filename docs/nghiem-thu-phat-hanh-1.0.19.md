@@ -1,6 +1,14 @@
 # Nghiệm thu phát hành 1.0.19+20
 
-Chuẩn bị ngày 05/12/2026. **Đã deploy (chủ duyệt từng bước): Rules 05/12 16:22, Web/PWA 1.0.19 05/12 16:52. Chưa push, chưa cài bộ cài Windows, chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+Chuẩn bị ngày 05/12/2026. **Đã làm (chủ duyệt từng bước), ngày 05/12: Rules 16:22, Web/PWA 1.0.19 16:52, cài Windows 1.0.19 trên máy này 16:56. Chưa push, chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+
+## Cài Windows trên máy này (bước 4) — xong
+
+- Nâng `1.0.18+19` → `1.0.19+20` bằng bộ cài đã dựng (đúng hash), chạy im lặng. 25 file chương trình trùng bản build.
+- Trước khi cài: chép 7 file dữ liệu cục bộ vào `D:\VLXD_Backups\windows-before-1.0.19-20261205-165547` (có `SHA256.txt`). Sau khi cài và sau khi mở thử, cả 7 file không đổi.
+- Outbox đời dữ liệu hiện tại của cả hai cửa hàng trống. File cũ `vlxd_bayhai_local.sqlite` (trước reset, bản hiện tại không mở) còn 1 mục `receive-stock.v1` ở trạng thái `pending`; giữ nguyên, không gửi.
+- Mở thử tới màn chọn cửa hàng rồi đóng; không chọn cửa hàng, không đăng nhập.
+- Quay lui: chạy `release\installers\VLXD_App_Setup_1.0.18.exe`.
 
 ## Deploy Web/PWA (bước 3) — xong
 
@@ -104,7 +112,7 @@ firebase deploy --only hosting --project vlxd-bay-hai --config .qa\official-1.0.
 1. ~~Deploy Rules (gồm điều kiện hồ sơ nhà cung cấp trên phiếu nhập và PH1/PH2).~~ Xong 05/12.
 2. Dùng bản 1.0.18 đang chạy, ghi một thao tác bình thường mỗi cửa hàng: vẫn được nhận.
 3. ~~Deploy Hosting từ thư mục gói Web; đối chiếu mã manifest đang phục vụ.~~ Xong 05/12.
-4. Cài bộ cài Windows 1.0.19 (giữ bộ cài 1.0.18 để quay lui).
+4. ~~Cài bộ cài Windows 1.0.19 (giữ bộ cài 1.0.18 để quay lui).~~ Xong trên máy này 05/12.
 5. Tải lại Web/PWA trên từng điện thoại cho đến khi nhận bản mới.
 
 Quay lui: trả Rules về bản đã ghi, Hosting về phiên bản trước, cài lại 1.0.18. Dữ liệu đã ghi không bị sửa khi quay lui.

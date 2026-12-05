@@ -4,7 +4,7 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Kế hoạch hoàn thiện (người dùng duyệt 05/12/2026)
 
-Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push; Rules và Web/PWA 1.0.19 đã deploy production 05/12, bộ cài Windows chưa cài.
+Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push; Rules và Web/PWA 1.0.19 đã deploy production 05/12, Windows máy này đã cài 1.0.19.
 
 | # | Nhóm | Trạng thái |
 |---|---|---|
@@ -56,7 +56,10 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Rules không đổi: phát lại bộ ghi thật 114/114 hai cửa hàng, gồm bán vượt tồn 1 và 25 dòng của chủ, nhân viên và bán tiếp khi tồn đã âm. Web release + Emulator với tài khoản bán hàng 10/10 (`.qa/rules-ph/web-oversell.log`).
 - Giới hạn: Rules không kiểm tồn hay bắt buộc lý do, nên điều kiện này do ứng dụng giữ; máy bản 1.0.18 vẫn chỉ cho chủ bán vượt tồn đến khi cập nhật; lượng thiếu khi gửi muộn có thể lớn hơn lúc xác nhận, nhật ký ghi lượng thực tại lúc ghi.
 
-### Phát hành 1.0.19+20 — 05/12 (Web/PWA đã deploy; chưa push, chưa cài Windows)
+### Phát hành 1.0.19+20 — 05/12 (Web/PWA đã deploy, Windows máy này đã cài; chưa push)
+
+- **16:56 cài Windows máy này (chủ duyệt):** 1.0.19+20, 25 file trùng build; 7 file dữ liệu cục bộ không đổi, bản chép ở `D:/VLXD_Backups/windows-before-1.0.19-20261205-165547`; mở tới màn chọn cửa hàng. Chưa đăng nhập thử trên Windows.
+- Ghi nhận (P3, không sửa): DB cục bộ trước reset `vlxd_bayhai_local.sqlite` còn 1 `receive-stock.v1` pending; bản hiện tại không mở file này.
 
 - **16:52 deploy Web/PWA (chủ duyệt):** Hosting `0e2bf9e8f7104521` → `b2e09fc318ba5ca6`, manifest `FA67A49ACAF3210FF726A0AB`, 41 file khớp gói; trang chính thức mở thử không đăng nhập 8/8. Chưa kiểm đăng nhập/ghi trên bản mới và PWA đã cài.
 
@@ -67,7 +70,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - 05/12 16:47: sao lưu chỉ đọc production tại `D:/VLXD_Backups/vlxd-before-1.0.19-20261205-164716`: hai cửa hàng và hồ sơ tài khoản, checksum và số tài liệu khớp máy chủ, revision Bảy Hải 118, Hai Sóc 136. Chưa diễn tập khôi phục.
 - 05/12: chủ báo "Trạng thái đồng bộ" trên các máy đã trống. Đối chiếu chỉ đọc: Hosting đang phục vụ `0e2bf9e8f7104521`, trùng gói 1.0.18 đã lưu.
 - 05/12: chủ báo bản Web mới trên máy thật **chạy tốt** (đăng nhập và ghi ở cả hai cửa hàng).
-- Còn chờ chủ: duyệt cài bộ cài Windows; nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Super Admin chưa deploy. Chưa dựng APK/iOS.
+- Còn chờ chủ: đăng nhập thử bản Windows mới; nghiệm thu máy in, PWA cài đặt, gửi tay khi mất mạng, đơn vượt tồn. Super Admin chưa deploy. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
@@ -81,7 +84,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - `node tools/vlxd.mjs verify` đạt: biên dịch domain, test Super Admin (API, tích hợp, online, Worker, Emulator, migration Rules), Rules dự án và sao lưu 30/30, Flutter 762/762, analyze sạch. Lượt đầu hỏng một test Super Admin còn chờ câu báo lỗi lương cũ; đã sửa test.
 - Windows integration `firebase_sync_test.dart` 2/2. Phép thử tạm (không giữ trong repo) trên Windows + Emulator với Rules dự án: trả hàng NCC, trả một phần đơn 1, 10, 25 dòng được nhận; gửi lại không ghi thêm.
 - Build: Web release và Windows release (kết quả ghi ở dòng dưới). Không build APK/iOS. Chưa thử thiết bị thật, PWA cài đặt, Super Admin thật sau thay đổi giao diện. Chưa push, deploy hay đụng production; production chưa có bản vá nào của đợt này.
-- Sau mục này: Rules và Web/PWA 1.0.19 đã deploy, F06 đã chốt và sửa. Còn cài Windows và nghiệm thu thiết bị thật.
+- Sau mục này: Rules và Web/PWA 1.0.19 đã deploy, Windows máy này đã cài, F06 đã chốt và sửa. Còn nghiệm thu thiết bị thật.
 - Web release (cấu hình mặc định) và Windows release build đạt tại `build/web`, `build/windows/x64/runner/Release`; chỉ là build kiểm tra, không phải gói phát hành (chưa đặt cờ gửi thủ công, chưa đóng gói).
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
