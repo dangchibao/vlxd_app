@@ -177,7 +177,7 @@ test('held order release/undo, delivery lifecycle and payroll reject invalid amo
   await f.apply('delivery.finish','DELIVERY-1');assert.equal((await f.data()).deliveries[0].status,'Đã xong');
   const sold=structuredClone((await f.data()).orders);await f.apply('delivery.cancel','DELIVERY-1',{});assert.equal((await f.data()).deliveries[0].status,'Đã hủy');assert.deepEqual((await f.data()).orders,sold);
   await f.apply('payroll.correct','SALARY-1',{salary:12000000,advance:1000000});assert.equal((await f.data()).payroll[0].salary,12000000);
-  await assert.rejects(f.preview('payroll.correct','SALARY-1',{salary:100,advance:200}),/không hợp lệ/);
+  await assert.rejects(f.preview('payroll.correct','SALARY-1',{salary:100,advance:200}),/không được lớn hơn lương/);
 });
 test('multi-chunk rollback and preview-before-commit failure resume without duplicate changes', async () => {
   const f=fixture(), original=(await f.data('hai-soc')).products;
