@@ -222,7 +222,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Entering the same new goods with a receipt again is refused', (tester) async {
+  testWidgets('A new form for the same goods cannot add stock again', (tester) async {
     final shop = await mount(tester, const Size(390, 850));
     await type(tester, 'SL nhập (viên)', '20');
     await type(tester, 'Giá nhập (đ/viên)', '50000');
@@ -240,7 +240,7 @@ void main() {
     await type(tester, 'SL nhập (viên)', '20');
     await type(tester, 'Giá nhập (đ/viên)', '50000');
     await tapVisible(tester, find.text('Nhập hàng'));
-    expect(find.textContaining('Đã có mã V91-STOCK'), findsWidgets);
+    expect(find.textContaining('Sản phẩm tương tự đã có'), findsWidgets);
     expect(shop.data.products, hasLength(1));
     expect(shop.data.stockMoves, hasLength(1));
     await tester.pump(const Duration(seconds: 6));

@@ -457,18 +457,6 @@ class ShopData {
     );
   }
 
-  /// Another product that reads as the same goods as [p]: same name, size, unit
-  /// and supplier.
-  Product? sameGoods(Product p) {
-    String key(Product x) => [x.name, x.size, x.unit, x.supplier]
-        .map((v) => v.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '))
-        .join('|');
-    final wanted = key(p);
-    return products
-        .where((x) => x.id != p.id && !x.deleted && key(x) == wanted)
-        .firstOrNull;
-  }
-
   void saveProduct(Product p, Actor actor, {Product? expected}) {
     actor.requireAccess();
     if (p.categoryLabel.trim().length > 80) {

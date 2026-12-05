@@ -1854,17 +1854,6 @@ Future<bool> editProduct(
                             'danh mục; không nhập lại.',
                           );
                         }
-                        // A new form gets new IDs, so entering an unconfirmed
-                        // product and receipt again would add stock and debt twice.
-                        final twin = amounts == null ? null : d.sameGoods(p);
-                        if (original == null && twin != null) {
-                          throw StateError(
-                            'Đã có mã ${twin.code} cùng tên, quy cách, đơn vị và nhà cung '
-                            'cấp. Nếu lần lưu trước báo chưa xác minh thì có thể hàng đã '
-                            'được ghi. Muốn nhập thêm, dùng "Nhập kho" ở mã đó; nếu là '
-                            'hàng khác, sửa tên hoặc quy cách.',
-                          );
-                        }
                         final before = original == null
                             ? ''
                             : d.product(p.id).categoryLabel;

@@ -19,7 +19,7 @@ Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md.
 Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trước phát hành" bên dưới.
 
 - **PH1, PH2 — chờ duyệt:** cần đổi Rules (chỉ chủ tạo được dấu `reconcile-*`/`abandon-*`/khóa mã; chặn dấu giả và buộc chứng từ đi kèm dấu). Chưa đổi.
-- **PH3 — giảm rủi ro:** lưu lại trong cùng hộp thoại không ghi trùng; tạo hàng mới kèm phiếu nhập bị từ chối nếu đã có hàng cùng tên, quy cách, đơn vị, nhà cung cấp. Đường này vẫn không qua Outbox; đổi một trong bốn yếu tố thì không nhận ra.
+- **PH3 — đã đủ chặn:** lưu lại trong cùng hộp thoại không ghi trùng (thông báo rõ hơn); domain vốn từ chối tạo hàng trùng tên, đơn vị, quy cách nên mở hộp thoại mới nhập lại cũng không cộng hàng/nợ lần hai (thêm test). Đường này vẫn không qua Outbox; đổi một trong ba yếu tố thì không nhận ra.
 - **PH4 — đã vá:** phiếu nhập lưu số lần kiểm kho lúc lập; đã kiểm thêm thì không ghi. Phiếu lưu từ trước giữ cách cũ.
 - **PH5 — đã mở lối ra:** chủ đóng được đơn bán chưa xác minh mà máy chủ không có (kể cả bán âm, bị từ chối sau lượt chưa rõ): dấu `abandon-<mã>` cùng giao dịch, mã không ghi được nữa. Thay quyết định N1 "giữ bản ghi". Còn lại, chấp nhận giữ: bản của tài khoản khác trên cùng máy chủ không xử lý được; phạm vi khóa khác giữ nguyên; phép đoán "chứng từ giống ghi sau" chỉ dùng để từ chối gửi lại.
 - **PH6 — để nghiệm thu cuối.**
