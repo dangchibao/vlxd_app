@@ -241,6 +241,80 @@ class _InvoicesPageState extends State<InvoicesPage> {
               },
             );
       final compact = MediaQuery.sizeOf(context).width < 600;
+      final pageRows = invoices
+          .skip(
+            math.min(invoicePage, math.max(0, (invoices.length - 1) ~/ 10)) *
+                10,
+          )
+          .take(10)
+          .toList();
+      Widget invoiceCard(Json invoice) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Card(
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${invoice['id']}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: blue,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              money(invoice['total']),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              invoiceCustomer(c.data, invoice),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              day(invoice['soldAt'] ?? invoice['at']),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            Text(
+                              'Đã trả ${money(ShopData.netCollected(invoice))}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            Row(
+                              children: [
+                                const Text(
+                                  'Còn nợ: ',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                Text(
+                                  money(ShopData.balanceDue(invoice)),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF9D2B39),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        onTap: () => showOrder(context, invoice),
+                      ),
+                    ),
+                  );
       return ListView(
         padding: vlxdPagePadding(context),
         children: [
@@ -315,136 +389,84 @@ class _InvoicesPageState extends State<InvoicesPage> {
               ),
             ),
           const SizedBox(height: 8),
-          if (compact)
-            ...invoices
-                .skip(
-                  math.min(
-                        invoicePage,
-                        math.max(0, (invoices.length - 1) ~/ 10),
-                      ) *
-                      10,
-                )
-                .take(10)
-                .map(
-                  (invoice) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${invoice['id']}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: blue,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              money(invoice['total']),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              invoiceCustomer(c.data, invoice),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              day(invoice['soldAt'] ?? invoice['at']),
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            Text(
-                              'Đã trả ${money(ShopData.netCollected(invoice))}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            Row(
-                              children: [
-                                const Text(
-                                  'Còn nợ: ',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                                Text(
-                                  money(ShopData.balanceDue(invoice)),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF9D2B39),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        onTap: () => showOrder(context, invoice),
-                      ),
-                    ),
-                  ),
-                ),
+          if (compact) ...pageRows.map(invoiceCard),
           if (!compact)
             panel(
               LayoutBuilder(
-                builder: (context, box) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: box.maxWidth),
-                    child: DataTable(
-                      showCheckboxColumn: false,
-                      horizontalMargin: 12,
-                      columnSpacing: 20,
-                      headingRowColor: const WidgetStatePropertyAll(
-                        Color(0xFFF0F4FA),
-                      ),
-                      columns: const [
-                        DataColumn(label: Text('Mã hóa đơn')),
-                        DataColumn(label: Text('Tên khách')),
-                        DataColumn(label: Text('Ngày bán')),
-                        DataColumn(label: Text('Tổng tiền'), numeric: true),
-                        DataColumn(label: Text('Đã trả'), numeric: true),
-                        DataColumn(label: Text('Còn nợ'), numeric: true),
-                        DataColumn(label: Text('Chi tiết')),
-                      ],
-                      dataRowMinHeight: 42,
-                      dataRowMaxHeight: 60,
-                      rows: invoices
-                          .skip(
-                            math.min(
-                                  invoicePage,
-                                  math.max(0, (invoices.length - 1) ~/ 10),
-                                ) *
-                                10,
-                          )
-                          .take(10)
-                          .map(
-                            (o) => DataRow(
+                builder: (context, box) {
+                  // The money columns and the detail action must stay in view.
+                  if (box.maxWidth < 720) {
+                    return Column(
+                      children: [for (final o in pageRows) invoiceCard(o)],
+                    );
+                  }
+                  final narrow = box.maxWidth < 1040;
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: box.maxWidth),
+                      child: DataTable(
+                        showCheckboxColumn: false,
+                        horizontalMargin: narrow ? 8 : 12,
+                        columnSpacing: narrow ? 14 : 20,
+                        headingRowColor: const WidgetStatePropertyAll(
+                          Color(0xFFF0F4FA),
+                        ),
+                        columns: [
+                          const DataColumn(label: Text('Mã hóa đơn')),
+                          DataColumn(
+                            label: Text(narrow ? 'Khách · ngày' : 'Tên khách'),
+                          ),
+                          if (!narrow) const DataColumn(label: Text('Ngày bán')),
+                          const DataColumn(
+                            label: Text('Tổng tiền'),
+                            numeric: true,
+                          ),
+                          const DataColumn(label: Text('Đã trả'), numeric: true),
+                          const DataColumn(label: Text('Còn nợ'), numeric: true),
+                          if (!narrow) const DataColumn(label: Text('Chi tiết')),
+                        ],
+                        dataRowMinHeight: 42,
+                        dataRowMaxHeight: 60,
+                        rows: [
+                          for (final o in pageRows)
+                            DataRow(
                               onSelectChanged: (_) => showOrder(context, o),
                               cells: [
                                 DataCell(
-                                  Text(
-                                    o['status'] == 'Đã trả hàng'
-                                        ? '${o['id']} • Đã trả hàng'
-                                        : o['id'],
-                                    style: const TextStyle(
-                                      color: blue,
-                                      fontWeight: FontWeight.w700,
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: narrow ? 130 : 220,
+                                    ),
+                                    child: Text(
+                                      o['status'] == 'Đã trả hàng'
+                                          ? '${o['id']} • Đã trả hàng'
+                                          : '${o['id']}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: blue,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                DataCell(Text(invoiceCustomer(c.data, o))),
-                                DataCell(Text(day(o['soldAt'] ?? o['at']))),
+                                DataCell(
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: narrow ? 150 : 220,
+                                    ),
+                                    child: Text(
+                                      narrow
+                                          ? '${invoiceCustomer(c.data, o)}\n${day(o['soldAt'] ?? o['at'])}'
+                                          : invoiceCustomer(c.data, o),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                                if (!narrow)
+                                  DataCell(Text(day(o['soldAt'] ?? o['at']))),
                                 DataCell(Text(money(o['total']))),
                                 DataCell(Text(money(ShopData.netCollected(o)))),
                                 DataCell(
@@ -455,23 +477,24 @@ class _InvoicesPageState extends State<InvoicesPage> {
                                     ),
                                   ),
                                 ),
-                                DataCell(
-                                  IconButton(
-                                    tooltip: 'Xem chi tiết hóa đơn',
-                                    icon: const Icon(
-                                      Icons.visibility_outlined,
-                                      color: blue,
+                                if (!narrow)
+                                  DataCell(
+                                    IconButton(
+                                      tooltip: 'Xem chi tiết hóa đơn',
+                                      icon: const Icon(
+                                        Icons.visibility_outlined,
+                                        color: blue,
+                                      ),
+                                      onPressed: () => showOrder(context, o),
                                     ),
-                                    onPressed: () => showOrder(context, o),
                                   ),
-                                ),
                               ],
                             ),
-                          )
-                          .toList(),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
               padding: const EdgeInsets.all(12),
             ),

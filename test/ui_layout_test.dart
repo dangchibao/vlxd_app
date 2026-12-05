@@ -92,6 +92,40 @@ void main() {
     );
   }
 
+  for (final width in [768.0, 1024.0, 1366.0, 1920.0]) {
+    testWidgets('Hóa đơn: cột tiền nằm trong màn hình ($width)', (tester) async {
+      final d = _debts();
+      final order = d.checkout(
+        requestId: 'dai',
+        lines: const [CartLine('PR6060VD', 14400)],
+        customerId: 'dai',
+        paid: 0,
+        ship: 8336687350,
+        hold: false,
+        actor: const Actor('owner', Role.owner),
+      );
+      await _show(tester, Size(width, 900), const InvoicesPage(), d);
+      final table = find.byType(DataTable);
+      if (table.evaluate().isEmpty) {
+        expect(find.text('Còn nợ: '), findsWidgets);
+      } else {
+        final scroll = tester.state<ScrollableState>(
+          find
+              .ancestor(of: table, matching: find.byType(Scrollable))
+              .first,
+        );
+        expect(scroll.position.axis, Axis.horizontal);
+        expect(
+          scroll.position.maxScrollExtent,
+          lessThan(1),
+          reason: 'bảng rộng hơn khung',
+        );
+      }
+      expect(find.textContaining(money(order['total'])), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   // 200% zoom of a 1366×768 screen leaves about 684×300 for the page; a phone
   // on its side is similar.
   for (final size in const [Size(684, 300), Size(800, 360), Size(1100, 420)]) {

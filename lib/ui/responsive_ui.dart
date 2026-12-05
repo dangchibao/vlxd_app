@@ -110,7 +110,10 @@ Widget _uiMetric(String label, String value, IconData icon, Color color, {VoidCa
         final content = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(label, style: const TextStyle(fontSize: 12, color: VlxdPalette.secondary)),
           const SizedBox(height: 4),
-          Text(value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color)),
+          // An amount broken between two digits reads as another amount.
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+            child: Text(value, maxLines: 1, softWrap: false,
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color))),
         ]);
         if (box.maxWidth < 140 || MediaQuery.textScalerOf(context).scale(14) > 17) {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [glyph, const SizedBox(height: 5), content]);
