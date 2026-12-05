@@ -862,6 +862,7 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
     await safeDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(body),
         actions: [

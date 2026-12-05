@@ -43,7 +43,7 @@
 - Chỉ Chủ được cấp quyền/quản lý/khóa tài khoản khác. Không tự nâng quyền, bỏ Auth, khôi phục admin/admin hay hardcode mật khẩu.
 - Driver/other, thiếu hồ sơ, tài khoản khóa không vào nghiệp vụ. Giữ kiểm tra client và Rules; kiểm tra client không thay kiểm tra server.
 - Hoàn tất giao hàng hiện cho Chủ và Nhân viên theo yêu cầu sau. Tài liệu yêu cầu đầu tiên/README có điểm cũ; không phục hồi giới hạn cũ tự động.
-- Bán âm/duyệt đơn lớn còn có mâu thuẫn yêu cầu: xem F06 trong PROJECT_STATUS, chốt trước khi thay. Không tự mở hoặc siết quyền.
+- Bán vượt tồn (F06, người dùng chốt 05/12/2026): Chủ và Nhân viên bán hàng đều được bán, phải cảnh báo số thiếu, xác nhận, nhập lý do và ghi nhật ký; giữ hàng vẫn phải đủ tồn. Không có quy trình duyệt đơn lớn. Không tự mở hoặc siết quyền khác.
 
 ## Dữ liệu thật, dịch vụ và dependency
 

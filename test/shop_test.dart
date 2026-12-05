@@ -180,26 +180,16 @@ void main() {
   });
   test('negative stock requires reason and cannot be reserved', () {
     expect(() => checkout(area: 2000000), throwsStateError);
+    expect(() => checkout(area: 2000000, reason: ' ok '), throwsStateError);
     expect(
       () => checkout(area: 2000000, reason: 'Chủ đã xác nhận', hold: true),
       throwsStateError,
     );
-    expect(
-      () => checkout(area: 2000000, reason: 'Đã kiểm tra hàng về'),
-      throwsStateError,
-    );
-    d.checkout(
-      requestId: 'owner-negative',
-      lines: [const CartLine('PR6060VD', 2000000)],
-      customerId: 'KH001',
-      paid: 0,
-      ship: 150000,
-      hold: false,
-      negativeReason: 'Chủ duyệt bán âm',
-      actor: owner,
-    );
+    expect(d.orders, isEmpty);
+    expect(d.product('PR6060VD').stock, 1440000);
+    checkout(area: 2000000, reason: 'Đã kiểm tra hàng về');
     expect(d.product('PR6060VD').stock, -560000);
-    expect(d.orders.first['negativeReason'], isNotEmpty);
+    expect(d.orders.first['negativeReason'], 'Đã kiểm tra hàng về');
   });
   test('price and ratio edits never rewrite sale snapshots', () {
     final o = checkout();

@@ -1305,26 +1305,12 @@ class ShopController extends GetxController {
       }
     }
 
-    final quantities = <String, int>{};
-    for (final line in cart) {
-      quantities.update(
-        line.productId,
-        (v) => v + line.area,
-        ifAbsent: () => line.area,
-      );
-    }
-    for (final entry in quantities.entries) {
-      final product = data.product(entry.key);
-      if (entry.value > product.available) {
-        if (hold) {
-          throw StateError('Không thể giữ hàng vượt tồn khả dụng.');
-        }
-        current.requireAdmin();
-        if (negativeReason.trim().length < 5) {
-          throw StateError(
-            'Bán âm cần chủ xác nhận và ghi lý do ít nhất 5 ký tự.',
-          );
-        }
+    if (data.shortages(cart).isNotEmpty) {
+      if (hold) {
+        throw StateError('Không thể giữ hàng vượt tồn khả dụng.');
+      }
+      if (negativeReason.trim().length < 5) {
+        throw StateError('Bán vượt tồn cần lý do ít nhất 5 ký tự.');
       }
     }
 

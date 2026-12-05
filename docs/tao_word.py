@@ -27,7 +27,7 @@ groups = [
 'Thêm, sửa, xóa gạch: 30×60, 60×60, 80×80, gạch thẻ, chống trơn…',
 'Mỗi mẫu có 1 ảnh đại diện và 5–10 ảnh chi tiết; bấm ảnh để đổi hoặc xóa.',
 'Quản lý theo lô, thùng và m²; tự quy đổi, ví dụ 1 thùng = 1,44 m².',
-'Không bán âm kho nếu chưa được chủ duyệt.',
+'Bán vượt tồn: cảnh báo số thiếu, bắt buộc lý do và xác nhận; có nhật ký.',
 'Báo gạch tồn trên 60 ngày để chủ động xả kho.']),
 ('2  Bán hàng và báo giá', [
 'Tạo đơn nhanh bằng quét mã hoặc chọn gạch.',
@@ -48,7 +48,6 @@ groups = [
 ('5  Thông báo nội bộ', [
 'Đơn mới chỉ gửi vào nhóm Messenger cửa hàng; không tự nhắn cho khách.',
 'Nhóm “Đơn mới”: mọi người trong nhóm đều đọc được.',
-'Nhóm “Chỉ chủ đọc”: gửi yêu cầu duyệt đơn giá trị lớn.',
 'Chỉ gửi thông báo, không đọc nội dung hội thoại nhóm.',
 'Tự tổng kết mỗi tối: số m² đã bán và tiền đã thu trong ngày.']),
 ('6  Báo cáo cho chủ', [

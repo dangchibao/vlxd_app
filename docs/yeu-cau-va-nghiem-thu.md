@@ -7,14 +7,14 @@ Ngày ghi nhận: 03/11/2026. Tài liệu này là phạm vi yêu cầu, chưa p
 - Thêm, sửa, xóa sản phẩm gạch: 30×60, 60×60, 80×80, gạch thẻ, gạch chống trơn và các loại khác.
 - Mỗi sản phẩm có 1 ảnh đại diện và hỗ trợ 5–10 ảnh chi tiết (vân gạch, phòng mẫu). Bấm ảnh để thay hoặc xóa; có thể chọn lại ảnh đại diện.
 - Quản lý tồn theo sản phẩm, lô, thùng và m². Lưu hệ số quy đổi trên từng sản phẩm/lô; mặc định 1 thùng = 1,44 m², không áp dụng cứng cho mọi loại gạch.
-- Không cho nhân viên bán vượt tồn khả dụng. Chỉ chủ được duyệt ngoại lệ bán âm; ghi người duyệt, thời điểm và lý do.
+- Quyết định 05/12/2026: chủ và nhân viên bán hàng đều được bán vượt tồn khả dụng. Ứng dụng cảnh báo số lượng thiếu, bắt buộc lý do và hỏi xác nhận; nhật ký ghi người thực hiện, thời điểm, lượng thiếu và lý do. Không áp dụng cho đơn giữ hàng.
 - Gợi ý xả kho đối với lô còn tồn có tuổi trên 60 ngày tính từ ngày nhập.
 
 Tiêu chí nghiệm thu:
 
 - Thay/xóa ảnh ngay từ ảnh đã chọn; dữ liệu sau lưu và tải lại khớp với thao tác.
 - Với hệ số 1,44: 10 thùng tương ứng 14,4 m². Lưu số thập phân chính xác và quy tắc làm tròn thống nhất.
-- Hai người bán đồng thời không làm vượt tồn nếu chưa được chủ duyệt.
+- Hai người bán đồng thời không làm vượt tồn khi người bán sau chưa nhập lý do bán vượt tồn.
 - Lô còn tồn ở ngày tuổi 61 được cảnh báo; lô đã hết không nằm trong danh sách xả kho.
 
 ## 2. Bán hàng, báo giá và công nợ
@@ -63,14 +63,13 @@ Tiêu chí nghiệm thu:
 
 - Đơn mới chỉ gửi vào nhóm Messenger cửa hàng, không tự động nhắn khách.
 - Nhóm “Đơn mới — Ai cũng đọc” nhận thông báo đơn mới.
-- Nhóm “Chỉ chủ đọc” nhận yêu cầu duyệt đơn giá trị lớn; ngưỡng giá trị cần cấu hình.
+- Không làm quy trình duyệt đơn giá trị lớn (quyết định 05/12/2026).
 - Chỉ gửi thông báo: không đọc hoặc thu thập nội dung hội thoại nhóm.
 - Tổng kết buổi tối theo múi giờ Asia/Ho_Chi_Minh: tổng m² bán, số tiền thực thu; giờ gửi do cửa hàng cấu hình.
 
 Tiêu chí nghiệm thu:
 
 - Mỗi sự kiện có mã chống gửi trùng, trạng thái gửi và cơ chế thử lại khi lỗi.
-- Đơn cần duyệt không được tiếp tục xử lý vượt quyền trước khi có quyết định của chủ.
 - Chỉ đánh dấu gửi thành công khi kênh tích hợp xác nhận; lỗi gửi không làm mất đơn hàng.
 - Tích hợp Messenger cần kiểm tra kênh/API được hỗ trợ và quyền truy cập thực tế trước khi cam kết gửi tự động vào nhóm. Không mặc định dùng tài khoản cá nhân hoặc đọc tin nhắn làm giải pháp.
 
@@ -93,8 +92,7 @@ Tiêu chí nghiệm thu:
 | Thao tác | Chủ | Nhân viên |
 | --- | --- | --- |
 | Lập đơn, báo giá, ghi nhận cọc/thu tiền | Có | Có theo quyền được cấp |
-| Duyệt bán âm | Có | Không |
-| Duyệt đơn vượt ngưỡng | Có | Không |
+| Bán vượt tồn (cảnh báo, lý do, nhật ký) | Có | Có, với nhân viên bán hàng |
 | Xác nhận chuyến “Đã xong” | Có | Không |
 | Xem báo cáo lãi/lỗ toàn cửa hàng | Có | Theo quyền được cấp |
 
@@ -105,7 +103,7 @@ Tài khoản tài xế và quyền của tài xế cần xác định nếu tài
 1. Nền tảng bản đầu: web dùng trên điện thoại/máy tính hay Android.
 2. Tên, địa chỉ, số điện thoại, logo cửa hàng để in báo giá.
 3. Bán lẻ theo viên hay theo m²; số viên/thùng, quy tắc làm tròn và giá phần lẻ từng loại.
-4. Ngưỡng đơn cần duyệt, thời hạn giữ hàng, cách xử lý cọc khi hủy và giờ tổng kết.
+4. Thời hạn giữ hàng, cách xử lý cọc khi hủy và giờ tổng kết.
 5. Tồn đầu kỳ, công nợ đầu kỳ, danh sách sản phẩm/NCC và người dùng.
 6. Kênh thông báo khả thi sau khi kiểm tra khả năng tích hợp Messenger; cách chia sẻ Zalo thủ công hay tích hợp được cấp quyền.
 7. Quy tắc xuất lô và giá vốn (đề xuất xuất lô cũ trước), thuế, chiết khấu, trả hàng và chi phí cần đưa vào lãi/lỗ.
@@ -113,7 +111,7 @@ Tài khoản tài xế và quyền của tài xế cần xác định nếu tài
 ## 9. Thứ tự triển khai đề xuất
 
 1. Nền dữ liệu, đăng nhập/phân quyền, sản phẩm/ảnh, lô hàng, nhập kho và sổ tồn.
-2. Bán hàng, quy đổi đơn vị, chặn bán âm, giữ hàng/cọc, công nợ và duyệt đơn.
+2. Bán hàng, quy đổi đơn vị, cảnh báo bán vượt tồn, giữ hàng/cọc và công nợ.
 3. Báo giá PDF, vận chuyển và kiểm kê.
 4. Báo cáo, tồn lâu, tổng kết đêm và tích hợp thông báo đã xác minh.
 

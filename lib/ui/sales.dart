@@ -856,15 +856,12 @@ class _CartPanelState extends State<CartPanel> {
       );
 
   Widget _buildCartBody(BuildContext context, ShopController c, bool locked) {
-    final quantities = <String, int>{};
-    for (final line in c.cart) {
-      quantities.update(line.productId, (area) => area + line.area,
-          ifAbsent: () => line.area);
-    }
-    final exceeds = quantities.entries.any(
-      (entry) => entry.value > c.data.product(entry.key).available,
-    );
-    final canApproveNegative = !hold && c.actor?.canAdmin == true;
+    final shortage = c.data.shortages(c.cart);
+    final exceeds = shortage.isNotEmpty;
+    final shortageText = c.data.shortageLines(shortage).join('\n');
+    final canSellShort = !hold && c.actor?.canAccess == true;
+    // A reason left in the hidden field is not recorded on a stocked sale.
+    final shortReason = exceeds ? reason.text.trim() : '';
     final shippingValue = shipping.text.trim().isEmpty
         ? 0
         : (parseWholeVnd(shipping.text) ?? -1);
@@ -1420,15 +1417,19 @@ class _CartPanelState extends State<CartPanel> {
       ),
       if (exceeds) ...[
         badge(
-          hold ? 'Vượt tồn. Không thể giữ hàng.'
-              : c.actor?.role != Role.owner
-              ? 'Vượt tồn. Chỉ chủ được duyệt bán âm.'
-              : 'Vượt tồn. Nhập lý do (ít nhất 5 ký tự).',
+          hold ? 'Vượt tồn. Không thể giữ hàng.' : 'Không đủ tồn kho',
           warning: true,
         ),
+        const SizedBox(height: 6),
+        Text(shortageText, key: const ValueKey('stock-shortage')),
         const SizedBox(height: 12),
-        if (canApproveNegative)
-          field(reason, 'Lý do duyệt bán âm', enabled: !locked),
+        if (canSellShort)
+          field(
+            reason,
+            'Lý do bán vượt tồn',
+            helperText: 'Bắt buộc, ít nhất 5 ký tự.',
+            enabled: !locked,
+          ),
       ],
       const SizedBox(height: 8),
       // For real accounts, show Outbox status before attempting a sale.
@@ -1453,7 +1454,7 @@ class _CartPanelState extends State<CartPanel> {
               invalidReceived ||
               invalidPartial ||
               needsCustomer ||
-              (exceeds && (!canApproveNegative || reason.text.trim().length < 5));
+              (exceeds && (!canSellShort || shortReason.length < 5));
 
           String? message;
           if (checking) {
@@ -1596,7 +1597,7 @@ class _CartPanelState extends State<CartPanel> {
               ship: amounts.ship,
               discount: amounts.discount,
               hold: hold,
-              negativeReason: reason.text.trim(),
+              negativeReason: shortReason,
               expectedCommand: expectedCommand,
             );
             if (mounted) _refreshOutboxStatus(c);
@@ -1686,6 +1687,23 @@ class _CartPanelState extends State<CartPanel> {
                 const SizedBox(height: 6),
                 hint('Đơn cũ vẫn lưu trên máy trong Trạng thái đồng bộ.'),
               ],
+              // The warning and the field may be scrolled out of this panel.
+              if (message == null &&
+                  exceeds &&
+                  canSellShort &&
+                  shortReason.length < 5)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    'Không đủ tồn kho. Nhập lý do để chốt.',
+                    key: const ValueKey('short-reason-needed'),
+                    style: const TextStyle(
+                      color: Color(0xFF985B05),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               FilledButton.icon(
                 onPressed: blocked
                     ? null
@@ -1696,11 +1714,15 @@ class _CartPanelState extends State<CartPanel> {
                         final reviewed = _checkoutSnapshot(c);
                         if (!await confirm(
                           context,
-                          hold
+                          exceeds
+                              ? 'Không đủ tồn kho. Bạn có muốn tiếp tục bán?'
+                              : hold
                               ? 'Xác nhận giữ hàng?'
                               : 'Xác nhận chốt đơn?',
-                          '${_saleSummary(amounts)}'
-                          '${exceeds ? '\nBán âm: ${reason.text}' : ''}',
+                          exceeds
+                              ? '$shortageText\nLý do: $shortReason\n\n'
+                                    '${_saleSummary(amounts)}'
+                              : _saleSummary(amounts),
                         )) {
                           return;
                         }
@@ -1711,12 +1733,13 @@ class _CartPanelState extends State<CartPanel> {
                           return;
                         }
                         OfflineCheckoutCommand? captured;
-                        if (c.isLive && reason.text.trim().isEmpty) {
+                        if (c.isLive) {
                           try {
                             captured = c.prepareOfflineCheckout(
                               customerId: customerId, paid: amounts.paid,
                               paymentMethod: amounts.paid > 0 && paymentChannel != 'unknown' ? paymentChannel : null,
                               ship: amounts.ship, discount: amounts.discount, hold: hold,
+                              negativeReason: shortReason,
                             );
                           } catch (_) {
                             // Do not block an online checkout that is not eligible offline.
@@ -1736,7 +1759,7 @@ class _CartPanelState extends State<CartPanel> {
                           ship: amounts.ship,
                           discount: amounts.discount,
                           hold: hold,
-                          negativeReason: reason.text.trim(),
+                          negativeReason: shortReason,
                         );
                         } on FirebaseException catch (error) {
                           if (captured == null ||
@@ -1795,10 +1818,15 @@ class _CartPanelState extends State<CartPanel> {
 
                           final accepted = await confirm(
                             context,
-                            'Lưu đơn offline trên máy?',
-                            'Đơn sẽ chỉ được lưu vào SQLite trên thiết bị này. '
+                            exceeds
+                                ? 'Không đủ tồn kho. Bạn có muốn tiếp tục bán?'
+                                : 'Lưu đơn offline trên máy?',
+                            '${exceeds ? '$shortageText\nLý do: $shortReason\n\n' : ''}'
+                                'Đơn sẽ chỉ được lưu vào SQLite trên thiết bị này. '
                                 'Chưa tạo hóa đơn Firebase, chưa trừ tồn kho trên server '
-                                'cho đến khi máy chủ xác nhận. $_offlineSendPromise\n'
+                                'cho đến khi máy chủ xác nhận. '
+                                // An over-stock sale waits for a person to send it.
+                                '${exceeds ? 'Khi có mạng, mở "Trạng thái đồng bộ" để gửi.' : _offlineSendPromise}\n'
                                 '${_saleSummary(amounts)}',
                           );
                           if (!accepted || !context.mounted) return;

@@ -14,7 +14,7 @@ import '../data/sync/auto_sync_coordinator.dart';
 import '../data/sync/firebase_request_verifier.dart';
 import '../data/sync/manual_outbox.dart';
 import '../domain/business_ledger.dart';
-import '../domain/shop.dart' show lineMoney;
+import '../domain/shop.dart' show CartLine, lineMoney;
 import 'app.dart' show moneyVoucherCode, readableDocumentCode;
 
 /// Các giao dịch đã lưu trên thiết bị. Chỉ gửi, bỏ hoặc đóng một bản ghi khi
@@ -60,7 +60,35 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       !OutboxRepository.isConflict(row) &&
       (row.operationType != OfflineBookOperation.money ||
           OfflineBookOperation.decode(row).resendable) &&
-      (row.status == 'failed' || (row.status == 'pending' && _manualOnly));
+      // An over-stock sale is never sent unattended, so it is always offered.
+      (row.status == 'failed' ||
+          (row.status == 'pending' &&
+              (_manualOnly || _shortReason(row).isNotEmpty)));
+
+  /// The saved reason of an over-stock sale; empty for anything else.
+  String _shortReason(PendingOperation row) =>
+      row.operationType == 'checkout.v1'
+      ? OfflineCheckoutCommand.decode(row.payloadJson).negativeReason.trim()
+      : '';
+
+  /// What such a sale is short of, against the data now on this device.
+  String _shortage(PendingOperation row) {
+    if (_shortReason(row).isEmpty) return '';
+    final data = Get.find<ShopController>().data;
+    try {
+      return data
+          .shortageLines(
+            data.shortages([
+              for (final line
+                  in OfflineCheckoutCommand.decode(row.payloadJson).lines)
+                CartLine(line.productId, line.area),
+            ]),
+          )
+          .join('\n');
+    } on StateError {
+      return '';
+    }
+  }
 
   String _sendLabel(PendingOperation row) =>
       row.status == 'failed' ? 'Xác minh và gửi lại' : 'Gửi giao dịch này';
@@ -151,7 +179,10 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
           'ghi tay, kể cả trên máy khác.';
     }
     if (row.operationType != OfflineBookOperation.paidReceipt) {
-      return 'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
+      final reason = _shortReason(row);
+      final shortage = _shortage(row);
+      return '${reason.isEmpty ? '' : '${shortage.isEmpty ? '' : '$shortage\n'}Lý do bán vượt tồn: $reason\n\n'}'
+          'Giao dịch ${_shortReference(row.id)} được gửi đúng nội dung đã lưu, '
           'giữ nguyên mã. Máy chủ được kiểm tra trước: nếu đã có thì không gửi '
           'thêm.\n\nKhông gửi nếu bạn đã bán lại hoặc ghi tay giao dịch này.';
     }
@@ -168,7 +199,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${_sendLabel(row)}?'),
+        title: Text(
+          _shortage(row).isEmpty
+              ? '${_sendLabel(row)}?'
+              : 'Không đủ tồn kho. Bạn có muốn tiếp tục bán?',
+        ),
         content: SingleChildScrollView(child: Text(_sendNote(row))),
         actions: [
           TextButton(
@@ -779,7 +814,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                     Text('Giảm giá: ${_money(command.discount)}'),
                   Text('Giữ hàng / đặt cọc: ${command.hold ? 'Có' : 'Không'}'),
                   if (command.negativeReason.isNotEmpty)
-                    Text('Lý do bán âm: ${command.negativeReason}'),
+                    Text('Lý do bán vượt tồn: ${command.negativeReason}'),
                   if (operation.lastError != null &&
                       operation.lastError!.isNotEmpty)
                     Text('Ghi chú đồng bộ: ${operation.lastError}'),
@@ -804,13 +839,6 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                     const Text(
                       'Chỉ chủ cửa hàng được kết thúc đối chiếu. Bản ghi được giữ nguyên.',
                     ),
-                  if (command.negativeReason.trim().isNotEmpty &&
-                      operation.status == 'failed' &&
-                      !OutboxRepository.isConflict(operation))
-                    const Text(
-                      'Đơn bán âm không gửi lại từ đây. Máy chủ chưa có đơn thì '
-                      'chủ cửa hàng có thể đóng bản ghi, rồi lập đơn mới nếu cần.',
-                    ),
                   const SizedBox(height: 8),
                   const Text(
                     'Đây là lệnh lưu trên thiết bị. Chưa được coi là hóa đơn '
@@ -832,8 +860,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                       },
                 child: const Text('Bỏ giao dịch'),
               ),
-            if (_canSend(operation) &&
-                (command.negativeReason.trim().isEmpty))
+            if (_canSend(operation))
               TextButton(
                 key: const ValueKey('send-offline-order'),
                 onPressed: verifying

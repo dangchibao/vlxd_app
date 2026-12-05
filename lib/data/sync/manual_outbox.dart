@@ -54,7 +54,7 @@ class ManualOutbox {
       row.status == 'failed';
 
   /// A sale that has no other way out: its result was never confirmed and it
-  /// cannot be dropped, for instance a refused resend or a negative-stock sale.
+  /// cannot be dropped, for instance after a refused resend.
   static bool canAbandon(PendingOperation row) =>
       row.operationType == 'checkout.v1' &&
       row.status == 'failed' &&
@@ -460,9 +460,6 @@ class ManualOutbox {
       throw StateError('Loại giao dịch chưa được hỗ trợ.');
     }
     final command = OfflineCheckoutCommand.decode(row.payloadJson);
-    if (command.negativeReason.trim().isNotEmpty) {
-      throw StateError('Đơn có yêu cầu bán âm cần đối chiếu với chủ cửa hàng.');
-    }
     final invalid = OfflineCheckoutPreflight.invalidReason(command);
     if (invalid != null) throw StateError('Không gửi được đơn này: $invalid');
   }

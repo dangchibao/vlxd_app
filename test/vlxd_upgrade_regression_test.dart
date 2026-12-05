@@ -66,35 +66,113 @@ void main() {
     expect(d.product('p-1').stock, 30000);
   });
 
-  test('only owner approves negative sales exception', () {
-    final d = ShopData.empty();
-    d.products.add(item(stock: 10000));
-    expect(
-      () => d.checkout(
-        requestId: 'req-sales',
-        lines: [const CartLine('p-1', 20000)],
-        customerId: '',
-        paid: 200000,
-        ship: 0,
-        hold: false,
-        actor: sales,
-        negativeReason: 'Đã báo chủ',
-      ),
-      throwsStateError,
-    );
-    expect(d.product('p-1').stock, 10000);
-    final order = d.checkout(
-      requestId: 'req-owner',
-      lines: [const CartLine('p-1', 20000)],
+  group('Bán vượt tồn (F06)', () {
+    Json sell(
+      ShopData d,
+      Actor actor, {
+      String id = 'req-short',
+      String reason = 'Hàng đang trên xe về',
+      bool hold = false,
+      int area = 25000,
+    }) => d.checkout(
+      requestId: id,
+      lines: [CartLine('p-1', area)],
       customerId: '',
-      paid: 200000,
+      paid: area * 10,
       ship: 0,
-      hold: false,
-      actor: owner,
-      negativeReason: 'Chủ chấp thuận bán âm',
+      hold: hold,
+      actor: actor,
+      negativeReason: reason,
     );
-    expect(order['status'], 'Đã bán');
-    expect(d.product('p-1').stock, -10000);
+
+    for (final actor in [owner, sales]) {
+      test('${actor.id}: bán được, tồn âm và giá vốn như cũ, có nhật ký', () {
+        final d = ShopData.empty()..products.add(item(stock: 10000));
+        expect(d.shortages([const CartLine('p-1', 25000)]), {'p-1': 15000});
+        final before = DateTime.now().toUtc();
+
+        final order = sell(d, actor);
+
+        expect(order['status'], 'Đã bán');
+        expect(order['actor'], actor.id);
+        final p = d.product('p-1');
+        expect(p.stock, -15000);
+        final shortLot = p.lots.singleWhere((lot) => lot['id'] == 'AM-req-short');
+        expect(shortLot['area'], -15000);
+        expect(shortLot['cost'], 0);
+        expect(order['lines'][0]['allocations'], [
+          {'lot': 'lot-1', 'area': 10000, 'cost': 65000},
+          {'lot': 'AM-req-short', 'area': 15000, 'cost': null},
+        ]);
+        final entry = d.audit.single;
+        expect(entry['action'], 'Chốt đơn vượt tồn');
+        expect(entry['actor'], actor.id);
+        expect(entry['target'], order['id']);
+        expect(
+          entry['detail'],
+          contains(
+            'Keo dán gạch: thiếu 1,5 bao. '
+            'Lý do bán vượt tồn: Hàng đang trên xe về',
+          ),
+        );
+        expect(
+          DateTime.parse(entry['at'] as String).isBefore(before),
+          isFalse,
+        );
+
+        // A retry of the same request takes nothing more and logs nothing.
+        expect(sell(d, actor)['id'], order['id']);
+        expect(d.product('p-1').stock, -15000);
+        expect(d.audit, hasLength(1));
+      });
+    }
+
+    test('thiếu lý do, giữ hàng hoặc vị trí khác thì không ghi gì', () {
+      final d = ShopData.empty()..products.add(item(stock: 10000));
+      for (final attempt in <void Function()>[
+        () => sell(d, sales, reason: ''),
+        () => sell(d, sales, reason: '  hết  '),
+        () => sell(d, sales, hold: true),
+        () => sell(d, owner, hold: true),
+        () => sell(d, const Actor('driver', Role.driver)),
+        () => sell(d, const Actor('other', Role.other)),
+      ]) {
+        expect(attempt, throwsStateError);
+      }
+      expect(d.product('p-1').stock, 10000);
+      expect(d.orders, isEmpty);
+      expect(d.audit, isEmpty);
+    });
+
+    test('quyền khác của nhân viên không đổi', () {
+      final d = ShopData.empty()..products.add(item(stock: 10000));
+      final order = sell(d, sales);
+      expect(
+        () => d.returnSoldOrder(
+          order['id'] as String,
+          'Khách trả hàng',
+          sales,
+          cashWasReturned: true,
+          refundMethod: 'cash',
+        ),
+        throwsStateError,
+      );
+      expect(() => sales.requireAdmin(), throwsStateError);
+    });
+
+    test('đủ tồn: nhật ký chốt đơn như cũ', () {
+      final d = ShopData.empty()..products.add(item(stock: 30000));
+      sell(d, sales, reason: '');
+      expect(d.audit.single['action'], 'Chốt đơn');
+      expect(d.audit.single['detail'], isNot(contains('vượt tồn')));
+    });
+
+    test('tồn khả dụng đã âm: thiếu đúng bằng lượng bán thêm', () {
+      final d = ShopData.empty()..products.add(item(stock: 10000));
+      sell(d, sales);
+      expect(d.shortages([const CartLine('p-1', 5000)]), {'p-1': 5000});
+      expect(d.shortageLines({'p-1': 1}), ['Keo dán gạch: thiếu 0,0001 bao']);
+    });
   });
 
   test('customer contact is snapshotted at checkout', () {

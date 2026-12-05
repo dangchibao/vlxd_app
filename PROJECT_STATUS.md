@@ -44,21 +44,29 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - **Thứ tự cập nhật đề xuất:** (1) giữ Rules live `0ef0010b-…` làm bản quay lui; (2) deploy Rules mới trước (gồm cả điều kiện `supplierReceipt` chưa live), bản 1.0.18 vẫn ghi được, dữ liệu cũ không đổi; (3) phát hành app mới (gửi Outbox thủ công, `VLXD_PARTIAL_RETURN_REVIEWED=true`); (4) kiểm tra sau phát hành ở từng cửa hàng. Trục trặc thì trả Rules cũ; theo đọc Rules, app mới vẫn ghi được nhưng mất cưỡng chế.
 - **Giới hạn:** Rules không buộc mọi chứng từ phải kèm dấu (máy bản cũ, đường ghi thẳng); `receive-stock.v1`/`collect-payment.v1` chỉ đòi sản phẩm/đơn được ghi cùng giao dịch; không kiểm nội dung `operationPayload`; tạo phiếu trả NCC có hoàn tiền sát trần 1000 biểu thức từ trước (phần dư đo được giảm từ 31 còn 23 đơn vị đệm), thêm điều kiện sau này phải đo lại.
 - `super_admin/integration/firestore.epoch.rules` và `super_admin/migration/rules/firestore.rules` là bản ứng viên cũ, chưa có các điều kiện này; phải dựng lại trên Rules mới trước khi triển khai (`RELEASE_READY=false`).
-- **F06 — chờ chủ quyết định, chưa đổi:** ứng dụng chỉ cho chủ chốt đơn vượt tồn (không áp dụng đơn giữ), bắt buộc lý do; phần thiếu thành lô âm `AM-<requestId>`, chưa có giá vốn. Mã không có ngưỡng hay luồng duyệt đơn lớn. Rules không kiểm tồn. `docs/yeu-cau-va-nghiem-thu.md` (chỉ chủ duyệt) mâu thuẫn `docs/can-chuan-bi.md` (nhân viên được duyệt bán âm). Khuyến nghị: giữ như hiện tại, chưa thêm duyệt đơn lớn, sửa tài liệu theo quyết định.
+- **F06:** người dùng đã chốt sau đợt này (mục F06 dưới).
+
+### F06 bán vượt tồn — người dùng chốt và đã sửa 05/12 (commit local, chưa push/deploy)
+
+- Chủ và nhân viên bán hàng đều bán được vượt tồn: cảnh báo số thiếu từng mặt hàng, bắt buộc lý do (ít nhất 5 ký tự), hỏi "Không đủ tồn kho. Bạn có muốn tiếp tục bán?" trước khi chốt và trước khi lưu offline. Nhật ký "Chốt đơn vượt tồn" ghi người, thời điểm, lượng thiếu, lý do. Giữ hàng vẫn phải đủ tồn. Tồn âm (lô `AM-<requestId>`) và giá vốn (chưa có cho phần thiếu) giữ nguyên. Không có duyệt đơn lớn; quyền khác không đổi. Lý do còn sót ở ô đã ẩn không ghi vào đơn đủ hàng.
+- Đổi kèm theo để quyết định dùng được khi mất mạng: đơn vượt tồn lưu trên máy trước đây không gửi được từ máy, nay gửi tay được (cùng mã, đọc máy chủ trước, cảnh báo lại số thiếu); vẫn không bao giờ tự gửi.
+- `node tools/vlxd.mjs verify` đạt: Super Admin, Rules dự án và sao lưu 34/34, Flutter 772/772, analyze sạch; test Service Worker 3/3.
+- Rules không đổi: phát lại bộ ghi thật 114/114 hai cửa hàng, gồm bán vượt tồn 1 và 25 dòng của chủ, nhân viên và bán tiếp khi tồn đã âm. Web release + Emulator với tài khoản bán hàng 10/10 (`.qa/rules-ph/web-oversell.log`).
+- Giới hạn: Rules không kiểm tồn hay bắt buộc lý do, nên điều kiện này do ứng dụng giữ; máy bản 1.0.18 vẫn chỉ cho chủ bán vượt tồn đến khi cập nhật; lượng thiếu khi gửi muộn có thể lớn hơn lúc xác nhận, nhật ký ghi lượng thực tại lúc ghi.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
 - Báo lỗi theo từng ô cho sản phẩm, đơn bán, lương, báo giá; số lượng viết kiểu ngăn hàng nghìn (`2.000`) bị từ chối thay vì đọc thành 2 (`1.5`, `1,5`, `1.125` giữ nguyên; `2.500` vẫn đọc là 2,5).
 - Sửa câu "Chỉ chủ được quản lý tài khoản…" hiện cho mọi thao tác chỉ-chủ; bản gửi thủ công không còn hứa tự gửi.
 - Toàn bộ suite 747/747, analyze sạch.
-- Ghi nhận, chưa sửa: thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; F06 (bán âm/duyệt đơn lớn) chờ chủ chốt.
+- Ghi nhận, chưa sửa: thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; F06 (bán âm/duyệt đơn lớn) chờ chủ chốt (đã chốt, xem mục F06).
 
 ### Nghiệm thu cuối — 05/12 (máy Windows này, chỉ DEMO/Emulator)
 
 - `node tools/vlxd.mjs verify` đạt: biên dịch domain, test Super Admin (API, tích hợp, online, Worker, Emulator, migration Rules), Rules dự án và sao lưu 30/30, Flutter 762/762, analyze sạch. Lượt đầu hỏng một test Super Admin còn chờ câu báo lỗi lương cũ; đã sửa test.
 - Windows integration `firebase_sync_test.dart` 2/2. Phép thử tạm (không giữ trong repo) trên Windows + Emulator với Rules dự án: trả hàng NCC, trả một phần đơn 1, 10, 25 dòng được nhận; gửi lại không ghi thêm.
 - Build: Web release và Windows release (kết quả ghi ở dòng dưới). Không build APK/iOS. Chưa thử thiết bị thật, PWA cài đặt, Super Admin thật sau thay đổi giao diện. Chưa push, deploy hay đụng production; production chưa có bản vá nào của đợt này.
-- Còn chờ: duyệt deploy Rules (PH1/PH2, mục trên); F06 (bán âm/duyệt đơn lớn); phát hành.
+- Còn chờ: duyệt deploy Rules (PH1/PH2, mục trên); phát hành. F06 đã chốt và sửa.
 - Web release (cấu hình mặc định) và Windows release build đạt tại `build/web`, `build/windows/x64/runner/Release`; chỉ là build kiểm tra, không phải gói phát hành (chưa đặt cờ gửi thủ công, chưa đóng gói).
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
@@ -601,7 +609,7 @@ Bản sao dữ liệu, .qa, assets/design, generated app_database.g.dart và b�
 | R3 / P2 | pubspec version 1.0.0+1; nhiều bộ cài đặt tên 1.0.x ở release, Android cấu hình ký debug | Duyệt version/build number và khóa ký release, thử nâng cấp giữ DB trên thiết bị; không tự tạo khóa hay ký phát hành |
 | R4 / P2 | ProcurementDraftBook chỉ có test; material_ui là dependency trực tiếp chưa thấy import trong lib/test/integration, nhưng có thể còn dependency bắc cầu của SDK | Chốt giữ/xóa phần thử nghiệm và dependency sau dependency audit/build. Không xóa cả package chỉ vì không thấy một import |
 
-F06: source hiện yêu cầu Chủ cho bán âm; không tự thay quyền này hoặc thêm luồng duyệt đơn lớn. Các nhận định F01/F03 “chưa có SQLite/nháp bền vững” từ 04/11 đã lỗi thời, được thay bằng hiện trạng trên.
+F06: đã chốt 05/12 (mục F06 ở đầu tài liệu). Các nhận định F01/F03 “chưa có SQLite/nháp bền vững” từ 04/11 đã lỗi thời, được thay bằng hiện trạng trên.
 
 ## Tools, skills và MCP hiện có
 

@@ -1066,6 +1066,39 @@ class ShopData {
     ];
   }
 
+  /// Per product, the quantity [lines] sell beyond what is available now.
+  Map<String, int> shortages(Iterable<CartLine> lines) {
+    final quantities = <String, int>{};
+    for (final line in lines) {
+      quantities.update(
+        line.productId,
+        (v) => v + line.area,
+        ifAbsent: () => line.area,
+      );
+    }
+    return {
+      for (final entry in quantities.entries)
+        if (entry.value > product(entry.key).available)
+          entry.key: entry.value - max(0, product(entry.key).available),
+    };
+  }
+
+  /// "Tên hàng: thiếu 2,5 m²" for each entry of [shortages].
+  List<String> shortageLines(Map<String, int> short) => [
+    for (final entry in short.entries)
+      '${product(entry.key).name}: thiếu ${_exactQuantity(entry.value)} '
+          '${product(entry.key).unit}',
+  ];
+
+  /// Stored 1/10.000 units written the Vietnamese way, without rounding.
+  static String _exactQuantity(int units) {
+    final rest = (units % 10000)
+        .toString()
+        .padLeft(4, '0')
+        .replaceFirst(RegExp(r'0+$'), '');
+    return '${units ~/ 10000}${rest.isEmpty ? '' : ',$rest'}';
+  }
+
   Json checkout({
     required String requestId,
     required List<CartLine> lines,
@@ -1136,26 +1169,19 @@ class ShopData {
     for (final entry in quantities.entries) {
       final p = product(entry.key);
       if (!p.active) throw StateError('Sản phẩm đã ngừng kinh doanh.');
-      if (entry.value > p.available &&
-          (hold || negativeReason.trim().isEmpty)) {
-        throw StateError(
-          '${p.name} vượt tồn. Bán âm cần xác nhận và lý do; giữ hàng phải đủ tồn.',
-        );
+      if (hold && entry.value > p.available) {
+        throw StateError('${p.name} vượt tồn. Giữ hàng phải đủ tồn.');
       }
       subtotal += lineMoney(entry.value, p.price);
     }
-    // Until an independent remote approval workflow exists, only the owner
-    // may perform an exception checkout. A text reason is not authorization.
-    if (quantities.entries.any(
-      (entry) => entry.value > product(entry.key).available,
-    )) {
-      actor.requireAdmin();
-      if (negativeReason.trim().length < 5) {
-        throw StateError(
-          'Bán vượt tồn cần chủ cửa hàng xác nhận '
-          'và ghi lý do ít nhất 5 ký tự.',
-        );
-      }
+    // Owner and sales may sell beyond stock, with a reason that is logged.
+    // Measured before the lots change.
+    final short = shortages(lines);
+    if (short.isNotEmpty && negativeReason.trim().length < 5) {
+      throw StateError(
+        '${shortageLines(short).join('; ')}. Bán vượt tồn cần lý do ít nhất '
+        '5 ký tự.',
+      );
     }
     if (discount < 0 || discount > subtotal) {
       throw ArgumentError('Giảm giá phải từ 0 đến tổng tiền hàng.');
@@ -1328,9 +1354,14 @@ class ShopData {
     }
     log(
       actor,
-      hold ? 'Giữ đơn' : 'Chốt đơn',
+      hold
+          ? 'Giữ đơn'
+          : short.isEmpty
+          ? 'Chốt đơn'
+          : 'Chốt đơn vượt tồn',
       order['id'],
-      'Tổng $total đ; thu $paid đ. $negativeReason',
+      'Tổng $total đ; thu $paid đ. '
+      '${short.isEmpty ? negativeReason : '${shortageLines(short).join('; ')}. Lý do bán vượt tồn: ${negativeReason.trim()}'}',
     );
     notifications.insert(0, {
       'id': requestId,

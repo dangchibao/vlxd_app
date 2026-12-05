@@ -176,19 +176,72 @@ void main() {
     expect(shop.data.orders.single['ship'], 150000);
   });
 
-  testWidgets('blocks overstock summed across two units for sales staff', (tester) async {
+  testWidgets('sales staff sell beyond stock after a warning, reason and confirmation', (tester) async {
     final shop = await showCart(tester);
     final product = shop.data.product('PR6060VD');
-    final perLine = product.available * 2 ~/ 3;
+    final available = product.available;
+    final perLine = available * 2 ~/ 3;
     shop.cart
       ..clear()
       ..add(CartLine(product.id, perLine, saleUnit: product.unit))
       ..add(CartLine(product.id, perLine, saleUnit: product.secondaryUnit));
     shop.update();
     await tester.pumpAndSettle();
-    expect(find.text('Vượt tồn. Chỉ chủ được duyệt bán âm.'), findsOneWidget);
+    // Two units of one product are summed before comparing with stock.
+    final shortage = shop.data.shortageLines(shop.data.shortages(shop.cart)).single;
+    expect(shortage, contains('thiếu'));
+    expect(find.text('Không đủ tồn kho'), findsOneWidget);
+    expect(find.text(shortage), findsOneWidget);
+    expect(find.byKey(const ValueKey('short-reason-needed')), findsOneWidget);
     expect(tester.widget<FilledButton>(checkout()).onPressed, isNull);
+
+    final reason = find.widgetWithText(TextField, 'Lý do bán vượt tồn');
+    await tester.enterText(reason, 'về');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(checkout()).onPressed, isNull);
+    await tester.enterText(reason, 'Hàng đang về');
+    await tester.pumpAndSettle();
+    await tester.tap(checkout());
+    await tester.pumpAndSettle();
+    expect(find.text('Không đủ tồn kho. Bạn có muốn tiếp tục bán?'), findsOneWidget);
+    expect(find.textContaining('$shortage\nLý do: Hàng đang về'), findsOneWidget);
+    await tester.tap(find.text('Hủy'));
+    await tester.pumpAndSettle();
     expect(shop.data.orders, isEmpty);
+    expect(shop.data.product(product.id).available, available);
+
+    await tester.tap(checkout());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+    expect(shop.data.orders.single['negativeReason'], 'Hàng đang về');
+    expect(shop.data.product(product.id).available, available - perLine * 2);
+    expect(shop.data.audit.first['action'], 'Chốt đơn vượt tồn');
+    expect(shop.data.audit.first['detail'], contains('Hàng đang về'));
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a reason left from a short cart is not saved on a stocked sale', (tester) async {
+    final shop = await showCart(tester);
+    final line = shop.cart.single;
+    final product = shop.data.product(line.productId);
+    shop.cart[0] = CartLine(product.id, product.available + 10000);
+    shop.update();
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Lý do bán vượt tồn'), 'Hàng đang về');
+    shop.cart[0] = line;
+    shop.update();
+    await tester.pumpAndSettle();
+    expect(find.text('Không đủ tồn kho'), findsNothing);
+    await tester.tap(checkout());
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận chốt đơn?'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+    expect(shop.data.orders.single['negativeReason'], '');
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('rejects changed line with the same total after confirmation opens', (tester) async {

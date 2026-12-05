@@ -58,15 +58,19 @@ void main() {
     await db.close();
   });
 
-  Future<void> add(String id, {String negativeReason = ''}) => outbox.enqueueCheckout(
+  Future<void> add(
+    String id, {
+    String negativeReason = '',
+    int area = 14400,
+  }) => outbox.enqueueCheckout(
     OfflineCheckoutCommand(
       requestId: id,
       actorId: 'employee-001',
       customerId: 'KH001',
-      lines: const [
+      lines: [
         OfflineCheckoutLine(
           productId: 'PR6060VD',
-          area: 14400,
+          area: area,
           note: '',
           quotedPrice: 180000,
           quotedRatio: 14400,
@@ -176,7 +180,29 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('Bán âm chưa xác minh: không gửi, không bỏ, chủ đóng được (${size.width})', (
+    testWidgets('Nhân viên gửi đơn vượt tồn: cảnh báo thiếu rồi mới gửi (${size.width})', (
+      tester,
+    ) async {
+      shop.actor = const Actor('employee-001', Role.sales);
+      final over = shop.data.product('PR6060VD').available + 25000;
+      await add('m5', negativeReason: 'Hàng về mai', area: over);
+      await open(tester, size, 'm5');
+
+      await tester.tap(find.byKey(const ValueKey('send-offline-order')));
+      await tester.pumpAndSettle();
+      expect(find.text('Không đủ tồn kho. Bạn có muốn tiếp tục bán?'), findsOneWidget);
+      expect(find.textContaining('thiếu 2,5'), findsOneWidget);
+      expect(find.textContaining('Lý do bán vượt tồn: Hàng về mai\n\n'), findsOneWidget);
+      expect(sent, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('confirm-offline-send')));
+      await tester.pumpAndSettle();
+
+      expect(sent, ['m5']);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
+    testWidgets('Đơn vượt tồn chưa xác minh: gửi lại được, không bỏ, chủ đóng được (${size.width})', (
       tester,
     ) async {
       await add('m4', negativeReason: 'Hàng về mai');
@@ -184,9 +210,8 @@ void main() {
       await open(tester, size, 'm4');
 
       expect(find.byKey(const ValueKey('close-offline-order')), findsNothing);
-      expect(find.byKey(const ValueKey('send-offline-order')), findsNothing);
+      expect(find.byKey(const ValueKey('send-offline-order')), findsOneWidget);
       expect(find.text('Bỏ giao dịch'), findsNothing);
-      expect(find.textContaining('có thể đóng bản ghi'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('abandon-offline-order')));
       await tester.pumpAndSettle();

@@ -345,9 +345,41 @@ void main() {
       expect(dispatches, 0);
     });
 
-    test('Đơn bán âm và tài khoản khác đều bị từ chối', () async {
-      await outbox.enqueueCheckout(command('neg', negativeReason: 'Hàng về mai'));
+    test('Đơn bán vượt tồn gửi tay ghi đúng một lần, có nhật ký', () async {
+      final over = stock() + 14400;
+      final held = command('neg', area: over, negativeReason: 'Hàng về mai');
+      await outbox.enqueueCheckout(held);
+
+      await tab().send('neg');
       await expectLater(tab().send('neg'), throwsStateError);
+
+      expect(saved('neg'), 1);
+      expect(stock(), -14400);
+      expect(dispatches, 1);
+      expect((await outbox.getById('neg'))!.status, 'synced');
+      expect(
+        server.state.audit.first['detail'],
+        contains('Lý do bán vượt tồn: Hàng về mai'),
+      );
+    });
+
+    test('Đơn bán vượt tồn mất phản hồi: không gửi lần hai', () async {
+      final over = stock() + 14400;
+      await outbox.enqueueCheckout(
+        command('neg', area: over, negativeReason: 'Hàng về mai'),
+      );
+      server.loseNextReply = true;
+      await expectLater(tab().send('neg'), throwsStateError);
+
+      await tab().send('neg');
+
+      expect(saved('neg'), 1);
+      expect(stock(), -14400);
+      expect(dispatches, 1);
+      expect((await outbox.getById('neg'))!.status, 'synced');
+    });
+
+    test('Tài khoản khác bị từ chối', () async {
       await outbox.enqueueCheckout(command('mine'));
       uid = _other.id;
       shop.actor = _other;
@@ -540,13 +572,12 @@ void main() {
       expect(reconciliations(), 0);
     });
 
-    test('Bán âm chưa thấy trên máy chủ: không gửi, không bỏ, không đóng', () async {
+    test('Bán vượt tồn chưa thấy trên máy chủ: không bỏ, không đóng đối chiếu', () async {
       await outbox.enqueueCheckout(command('neg', negativeReason: 'Hàng về mai'));
       await outbox.markFailed('neg', 'unverified: x');
       final before = (await outbox.getById('neg'))!;
 
       expect(ManualOutbox.canClose(before), isFalse);
-      await expectLater(tab().send('neg'), throwsStateError);
       await expectLater(tab().cancel('neg'), throwsStateError);
       await expectLater(tab().close('neg', reason), throwsStateError);
       expect(await outbox.closeReconciled(before, reason), isFalse);
