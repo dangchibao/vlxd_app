@@ -126,6 +126,26 @@ void main() {
     });
   }
 
+  testWidgets('Cửa sổ Windows nhỏ nhất vẫn có menu ngang, không tràn', (
+    tester,
+  ) async {
+    Get.testMode = true;
+    tester.view.physicalSize = const Size(986, 521);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = Get.put(ShopController(MemoryRepository(), _debts()))
+      ..enterDemo(Role.owner);
+    await tester.pumpWidget(const BayHaiApp());
+    await tester.pumpAndSettle();
+    for (var page = 0; page < 6; page++) {
+      c.navigate(page);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('desktop-settings')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'trang $page');
+    }
+  });
+
   // 200% zoom of a 1366×768 screen leaves about 684×300 for the page; a phone
   // on its side is similar.
   for (final size in const [Size(684, 300), Size(800, 360), Size(1100, 420)]) {

@@ -18,7 +18,7 @@ class ShopShell extends StatelessWidget {
   Widget build(BuildContext context) => GetBuilder<ShopController>(
     builder: (c) => LayoutBuilder(
       builder: (context, box) {
-        final desktop = box.maxWidth >= 1000;
+        final desktop = box.maxWidth >= _desktopShellWidth;
         // New page widgets must receive controller updates. Reusing const
         // instances here skips rebuilding stateless catalogs after a save.
         // A stable key keeps forms/filters alive while the same page is open.
@@ -237,6 +237,10 @@ class ShopShell extends StatelessWidget {
     ),
   );
 }
+
+/// The smallest Windows window is 1000 wide including its border, which leaves
+/// about 986 for the app. That window keeps the top menu.
+const _desktopShellWidth = 980.0;
 
 class _DesktopShopNavigation extends StatelessWidget {
   const _DesktopShopNavigation({required this.shop});

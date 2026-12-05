@@ -93,7 +93,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     const int dpi = window_dpi == 0 ? USER_DEFAULT_SCREEN_DPI
                                     : static_cast<int>(window_dpi);
     limits->ptMinTrackSize.x = ::MulDiv(1000, dpi, USER_DEFAULT_SCREEN_DPI);
-    limits->ptMinTrackSize.y = ::MulDiv(700, dpi, USER_DEFAULT_SCREEN_DPI);
+    limits->ptMinTrackSize.y = ::MulDiv(560, dpi, USER_DEFAULT_SCREEN_DPI);
     return 0;
   }
 
