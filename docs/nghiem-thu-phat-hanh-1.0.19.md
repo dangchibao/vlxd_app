@@ -1,6 +1,19 @@
 # Nghiệm thu phát hành 1.0.19+20
 
-Chuẩn bị ngày 05/12/2026. **Chưa push, chưa deploy, chưa cài, chưa đụng production.** Mọi bước có tác động thật cần chủ đồng ý riêng.
+Chuẩn bị ngày 05/12/2026. **Rules đã deploy 05/12 16:22 (chủ duyệt). Chưa push, chưa deploy Hosting, chưa cài app mới.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+
+## Deploy Rules (bước 1) — xong
+
+- Trước: ruleset `0ef0010b-b434-4939-b17e-0c7c0f4b17e7`, trùng bản lưu lúc phát hành 1.0.17. Sau: `aea740f5-0798-42d9-b024-b6e476761fd5`, đọc lại trùng `firestore.rules` trong repo. Billing vẫn tắt. Chỉ deploy Rules; không đọc hay ghi dữ liệu cửa hàng.
+- Trước khi deploy, bản mới và bản quay lui đều biên dịch được (dry-run).
+- Quay lui Rules (chạy tại `D:\app\vlxd_app`, bản cũ lưu ngoài Git trong `.qa/release-1.0.19/rollback`):
+
+```powershell
+firebase deploy --only firestore:rules --project vlxd-bay-hai --config .qa\release-1.0.19\rollback\firebase.json
+```
+
+- Chưa làm trước khi deploy Rules: kiểm Outbox trên các máy và sao lưu dữ liệu hai cửa hàng. Hai việc này vẫn phải xong trước khi cập nhật app.
+- Chưa xác nhận trên máy thật rằng 1.0.18 ghi được với Rules mới (bước 2 dưới).
 
 ## Gói ứng viên
 
@@ -21,11 +34,11 @@ Bản để quay lui: bộ cài `release/installers/VLXD_App_Setup_1.0.18.exe`; 
 
 - [ ] Trên mọi máy bán hàng, mở "Trạng thái đồng bộ" ở cả hai cửa hàng: không còn mục cần xử lý, hoặc đã ghi lại từng mục.
 - [ ] Sao lưu chỉ đọc cả hai cửa hàng và kiểm checksum (`tools/vlxd_backup_safe`).
-- [ ] Ghi lại bản Rules đang chạy (`0ef0010b-b434-4939-b17e-0c7c0f4b17e7` ở lần đối chiếu gần nhất) và phiên bản Hosting đang chạy để quay lui.
+- [ ] Ghi lại phiên bản Hosting đang chạy để quay lui (Rules đã ghi ở mục trên).
 
 ## Thứ tự cập nhật
 
-1. Deploy Rules (gồm điều kiện hồ sơ nhà cung cấp trên phiếu nhập và PH1/PH2).
+1. ~~Deploy Rules (gồm điều kiện hồ sơ nhà cung cấp trên phiếu nhập và PH1/PH2).~~ Xong 05/12.
 2. Dùng bản 1.0.18 đang chạy, ghi một thao tác bình thường mỗi cửa hàng: vẫn được nhận.
 3. Deploy Hosting từ thư mục gói Web; đối chiếu mã manifest đang phục vụ.
 4. Cài bộ cài Windows 1.0.19 (giữ bộ cài 1.0.18 để quay lui).

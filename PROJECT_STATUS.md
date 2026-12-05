@@ -4,12 +4,12 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Kế hoạch hoàn thiện (người dùng duyệt 05/12/2026)
 
-Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push/deploy/production.
+Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md. Chưa push, chưa phát hành app; Rules production đã deploy 05/12 (mục Rules PH1/PH2).
 
 | # | Nhóm | Trạng thái |
 |---|---|---|
 | 1 | N5b: chống ghi trùng trả hàng NCC, trả hàng khách | xong mức checkpoint local 05/12 (mục N5b dưới) |
-| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong 05/12; Rules PH1/PH2 đã soạn và qua Emulator, chờ duyệt deploy |
+| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong 05/12; Rules PH1/PH2 đã soạn và qua Emulator, đã deploy 05/12 |
 | 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | xong 05/12 (mục nhóm 3) |
 | 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | xong phần P2 05/12 (mục nhóm 4) |
 | 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | đạt trên máy này 05/12 (mục nghiệm thu); chưa thiết bị thật, chưa phát hành |
@@ -28,7 +28,7 @@ Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md.
 
 Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trước phát hành" bên dưới.
 
-- **PH1, PH2 — đã soạn Rules và qua Emulator, chưa deploy** (mục ngay dưới).
+- **PH1, PH2 — đã soạn Rules, qua Emulator và deploy 05/12** (mục ngay dưới).
 - **PH3 — đã đủ chặn:** lưu lại trong cùng hộp thoại không ghi trùng (thông báo rõ hơn); domain vốn từ chối tạo hàng trùng tên, đơn vị, quy cách nên mở hộp thoại mới nhập lại cũng không cộng hàng/nợ lần hai (thêm test). Đường này vẫn không qua Outbox; đổi một trong ba yếu tố thì không nhận ra.
 - **PH4 — đã vá:** phiếu nhập lưu số lần kiểm kho lúc lập; đã kiểm thêm thì không ghi. Phiếu lưu từ trước giữ cách cũ.
 - **PH5 — đã mở lối ra:** chủ đóng được đơn bán chưa xác minh mà máy chủ không có (kể cả bán âm, bị từ chối sau lượt chưa rõ): dấu `abandon-<mã>` cùng giao dịch, mã không ghi được nữa. Thay quyết định N1 "giữ bản ghi". Còn lại, chấp nhận giữ: bản của tài khoản khác trên cùng máy chủ không xử lý được; phạm vi khóa khác giữ nguyên; phép đoán "chứng từ giống ghi sau" chỉ dùng để từ chối gửi lại.
@@ -36,7 +36,9 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - **PH7 — đã vá hai đường:** chuyến giao giữ một mã mỗi hộp thoại; không sửa tay lương khi máy còn `salaryPay` chưa xác minh của dòng đó. Chấp nhận giữ: các đường ghi thẳng chỉ dựa trạng thái/mã gốc/số tuyệt đối; trả NCC từ Super Admin chưa đánh giá.
 - **PH8 — chấp nhận là giới hạn**, không thêm mã.
 
-### Rules PH1/PH2 — 05/12 (người dùng duyệt soạn và thử; commit local, CHƯA deploy)
+### Rules PH1/PH2 — 05/12 (commit local; người dùng duyệt và ĐÃ deploy production)
+
+- **Deploy 05/12 16:22:** Rules live `0ef0010b-…` → `aea740f5-0798-42d9-b024-b6e476761fd5`, đọc lại trùng repo; billing tắt; không đọc/ghi dữ liệu cửa hàng. Chưa xác nhận trên máy thật bản 1.0.18 ghi được; chưa kiểm Outbox và chưa sao lưu trước deploy. Lệnh quay lui: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
 
 - **Đổi trong `firestore.rules`, chỉ thêm điều kiện tạo mới:** dấu `offline-*` phải đúng loại thao tác và đi cùng chứng từ trong cùng giao dịch (khóa mã: chỉ chủ, không kèm chứng từ); `abandon-*` chỉ chủ, khi chưa có biên nhận đơn; `reconcile-*` chỉ chủ; mã đơn đã đóng không tạo được đơn; mã chứng từ đã có dấu `offline-<mã>` không tạo thêm được. Quyền đọc và nghiệp vụ khác giữ nguyên.
 - **Bằng chứng (chỉ `demo-vlxd-tests`):** Rules dự án, chốt phát hành trả một phần và sao lưu 36/36 (chủ, nhân viên, hai cửa hàng, dấu giả, vượt khóa mã); phát lại đường ghi mới 104/104; chứng từ tiền N5a 64/64; bộ ghi sinh từ mã bản phát hành `40acdc4` 38/38.
@@ -54,11 +56,11 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Rules không đổi: phát lại bộ ghi thật 114/114 hai cửa hàng, gồm bán vượt tồn 1 và 25 dòng của chủ, nhân viên và bán tiếp khi tồn đã âm. Web release + Emulator với tài khoản bán hàng 10/10 (`.qa/rules-ph/web-oversell.log`).
 - Giới hạn: Rules không kiểm tồn hay bắt buộc lý do, nên điều kiện này do ứng dụng giữ; máy bản 1.0.18 vẫn chỉ cho chủ bán vượt tồn đến khi cập nhật; lượng thiếu khi gửi muộn có thể lớn hơn lúc xác nhận, nhật ký ghi lượng thực tại lúc ghi.
 
-### Chuẩn bị phát hành 1.0.19+20 — 05/12 (chưa push, chưa deploy, chưa cài)
+### Chuẩn bị phát hành 1.0.19+20 — 05/12 (chưa push, chưa deploy Hosting, chưa cài)
 
 - Số bản 1.0.19+20. Đã dựng gói Web (manifest `FA67A49ACAF3210FF726A0AB`) và bộ cài Windows, tắt tự gửi Outbox; gói Web mở và tải lại khi mất máy chủ web 4/4 với Auth/Firestore bị chặn.
 - Hồ sơ nghiệm thu, hash, thứ tự cập nhật (Rules trước), quay lui và danh sách thử thiết bị thật: `docs/nghiem-thu-phat-hanh-1.0.19.md`.
-- Còn chờ chủ: duyệt từng bước deploy; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
+- Còn chờ chủ: thử ghi bằng 1.0.18 sau khi deploy Rules; kiểm Outbox, sao lưu; duyệt deploy Hosting và cài đặt; nghiệm thu thiết bị thật, PWA cài đặt, máy in. Chưa dựng APK/iOS.
 
 ### Nhóm 3: dữ liệu nhập và thông báo — 05/12
 
@@ -72,7 +74,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - `node tools/vlxd.mjs verify` đạt: biên dịch domain, test Super Admin (API, tích hợp, online, Worker, Emulator, migration Rules), Rules dự án và sao lưu 30/30, Flutter 762/762, analyze sạch. Lượt đầu hỏng một test Super Admin còn chờ câu báo lỗi lương cũ; đã sửa test.
 - Windows integration `firebase_sync_test.dart` 2/2. Phép thử tạm (không giữ trong repo) trên Windows + Emulator với Rules dự án: trả hàng NCC, trả một phần đơn 1, 10, 25 dòng được nhận; gửi lại không ghi thêm.
 - Build: Web release và Windows release (kết quả ghi ở dòng dưới). Không build APK/iOS. Chưa thử thiết bị thật, PWA cài đặt, Super Admin thật sau thay đổi giao diện. Chưa push, deploy hay đụng production; production chưa có bản vá nào của đợt này.
-- Còn chờ: duyệt deploy Rules (PH1/PH2, mục trên); phát hành. F06 đã chốt và sửa.
+- Sau mục này: Rules đã deploy, F06 đã chốt và sửa. Còn chờ phát hành app.
 - Web release (cấu hình mặc định) và Windows release build đạt tại `build/web`, `build/windows/x64/runner/Release`; chỉ là build kiểm tra, không phải gói phát hành (chưa đặt cờ gửi thủ công, chưa đóng gói).
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
