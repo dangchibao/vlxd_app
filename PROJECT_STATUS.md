@@ -9,10 +9,20 @@ Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md.
 | # | Nhóm | Trạng thái |
 |---|---|---|
 | 1 | N5b: chống ghi trùng trả hàng NCC, trả hàng khách | xong mức checkpoint local 05/12 (mục N5b dưới) |
-| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong phần mã 05/12; PH1/PH2 chờ duyệt đổi Rules; PH6 ở nghiệm thu cuối |
+| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong 05/12; riêng PH1/PH2 chờ duyệt đổi Rules |
 | 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | xong 05/12 (mục nhóm 3) |
-| 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | đang làm |
-| 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | chưa |
+| 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | xong phần P2 05/12 (mục nhóm 4) |
+| 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | đạt trên máy này 05/12 (mục nghiệm thu); chưa thiết bị thật, chưa phát hành |
+
+### Nhóm 4: UI/UX — 05/12 (commit local; mã vấn đề theo `.qa/uiux-baseline/BAO_CAO_GIAI_DOAN_0.md`)
+
+- N2: bảng công nợ giữ cột "Còn nợ" theo bề rộng khung (hẹp thì thẻ). N3: màn bán hàng thấp hơn 430 px cuộn tới được sản phẩm, thanh giỏ ghim đáy.
+- C5: nút "Chốt đơn" ghim đáy khung giỏ máy tính. C2: danh sách hóa đơn thu gọn cột hoặc chuyển thẻ để không khuất cột tiền. C3: số tiền trên thẻ thu nhỏ thay vì ngắt giữa chữ số.
+- C1: mốc giao diện máy tính 980 px để cửa sổ Windows nhỏ nhất giữ menu ngang; chiều cao tối thiểu Windows hạ 700 → 560.
+- C6/T6: form thêm/sửa hàng hỏi trước khi bỏ dữ liệu đang nhập; hàng mới không điền sẵn giá. Super Admin hỏi trước khi rời bước chỉnh sửa đã nhập.
+- C7: Super Admin ghim cột tên (mọi cỡ) và cột thao tác (từ 768 px); giữ dạng bảng cuộn ngang đã duyệt 02/12. Đã xem bằng bảng mẫu trên Edge không giao diện ở 390/780/1024, chưa chạy trên Super Admin thật.
+- T7: đăng nhập bỏ trống báo ô còn thiếu; sai mật khẩu không mất tên tài khoản.
+- P3, chỉ ghi nhận: C4 (menu quanh 1000–1120 px), T1–T5 (Super Admin: đang tải, trạng thái sau lưu, vị trí lỗi, bảng lô điện thoại, zoom), T8 (lý do khóa giỏ sau lưu offline; nút nay nằm trong cụm ghim, chưa thử riêng), T9 (chờ SDK), T10 (câu cửa hàng trống).
 
 ### Kết quả sàng lọc PH1–PH8 — 05/12 (commit local, chưa push/deploy)
 
@@ -22,7 +32,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - **PH3 — đã đủ chặn:** lưu lại trong cùng hộp thoại không ghi trùng (thông báo rõ hơn); domain vốn từ chối tạo hàng trùng tên, đơn vị, quy cách nên mở hộp thoại mới nhập lại cũng không cộng hàng/nợ lần hai (thêm test). Đường này vẫn không qua Outbox; đổi một trong ba yếu tố thì không nhận ra.
 - **PH4 — đã vá:** phiếu nhập lưu số lần kiểm kho lúc lập; đã kiểm thêm thì không ghi. Phiếu lưu từ trước giữ cách cũ.
 - **PH5 — đã mở lối ra:** chủ đóng được đơn bán chưa xác minh mà máy chủ không có (kể cả bán âm, bị từ chối sau lượt chưa rõ): dấu `abandon-<mã>` cùng giao dịch, mã không ghi được nữa. Thay quyết định N1 "giữ bản ghi". Còn lại, chấp nhận giữ: bản của tài khoản khác trên cùng máy chủ không xử lý được; phạm vi khóa khác giữ nguyên; phép đoán "chứng từ giống ghi sau" chỉ dùng để từ chối gửi lại.
-- **PH6 — để nghiệm thu cuối.**
+- **PH6 — xong:** Windows integration đạt 2/2. Nguyên nhân lượt hỏng: bộ đệm Firestore demo trên đĩa còn từ lượt trước; test nay dùng tên ứng dụng phụ riêng mỗi lượt và xóa bộ đệm demo của ứng dụng mặc định (chỉ đổi tên chưa đủ).
 - **PH7 — đã vá hai đường:** chuyến giao giữ một mã mỗi hộp thoại; không sửa tay lương khi máy còn `salaryPay` chưa xác minh của dòng đó. Chấp nhận giữ: các đường ghi thẳng chỉ dựa trạng thái/mã gốc/số tuyệt đối; trả NCC từ Super Admin chưa đánh giá.
 - **PH8 — chấp nhận là giới hạn**, không thêm mã.
 
@@ -32,6 +42,14 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
 - Sửa câu "Chỉ chủ được quản lý tài khoản…" hiện cho mọi thao tác chỉ-chủ; bản gửi thủ công không còn hứa tự gửi.
 - Toàn bộ suite 747/747, analyze sạch.
 - Ghi nhận, chưa sửa: thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; F06 (bán âm/duyệt đơn lớn) chờ chủ chốt.
+
+### Nghiệm thu cuối — 05/12 (máy Windows này, chỉ DEMO/Emulator)
+
+- `node tools/vlxd.mjs verify` đạt: biên dịch domain, test Super Admin (API, tích hợp, online, Worker, Emulator, migration Rules), Rules dự án và sao lưu 30/30, Flutter 762/762, analyze sạch. Lượt đầu hỏng một test Super Admin còn chờ câu báo lỗi lương cũ; đã sửa test.
+- Windows integration `firebase_sync_test.dart` 2/2. Phép thử tạm (không giữ trong repo) trên Windows + Emulator với Rules dự án: trả hàng NCC, trả một phần đơn 1, 10, 25 dòng được nhận; gửi lại không ghi thêm.
+- Build: Web release và Windows release (kết quả ghi ở dòng dưới). Không build APK/iOS. Chưa thử thiết bị thật, PWA cài đặt, Super Admin thật sau thay đổi giao diện. Chưa push, deploy hay đụng production; production chưa có bản vá nào của đợt này.
+- Còn chờ: duyệt đổi Rules (PH1/PH2); F06 (bán âm/duyệt đơn lớn); phát hành.
+- Web release (cấu hình mặc định) và Windows release build đạt tại `build/web`, `build/windows/x64/runner/Release`; chỉ là build kiểm tra, không phải gói phát hành (chưa đặt cờ gửi thủ công, chưa đóng gói).
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
 
@@ -65,7 +83,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
     - Hủy đơn giữ, trả toàn bộ đơn, sửa/hủy lần thu, sửa sổ công nợ khách, điều chỉnh lương, đảo khoản chi/giao dịch quỹ, lập công nợ NCC từ phiếu nhập: ghi thẳng, không Outbox/dấu; chỉ dựa trạng thái, mã gốc hoặc số tuyệt đối để không trùng tiền (căn cứ ở mục 4.2 `.qa/n5/BAO_CAO_N5.md`); chưa thử mất phản hồi qua giao diện.
   - **PH8. Giới hạn của N5a cần được chấp nhận hoặc xử lý trước phát hành:** hai máy cùng nhập mới một khoản vẫn ghi cả hai; máy chạy bản cũ ghi thẳng không dấu; Rules chưa cưỡng chế dấu và quyền khóa (PH1/PH2); khóa mã không gồm trường hợp Admin SDK hạ revision mà không đổi đợt dữ liệu; thiết bị không lưu được Outbox thì không gửi được chứng từ tiền; kiểm quỹ trên dữ liệu thật vẫn bị chặn; chưa chạy Windows integration, thiết bị thật, tắt tiến trình thật, iOS/Android, Web cỡ 390 px.
 - **N5 — CHẶN PHÁT HÀNH: `supplierPay` và chứng từ tiền cùng lớp ghi trùng khi nhập lại sau kết quả chưa rõ.** N5a (hộp thoại chung) đã vá ở mức checkpoint local; N5b đã vá ở mức checkpoint local (mục con N5b). Phân tích: `.qa/n5/BAO_CAO_N5.md` (ngoài Git, chỉ có trên máy này), thực hiện trên `n4/paid-receipt` tại `dc56116`.
-  - **N5b — checkpoint local 05/12 (commit trên `n5a/money-entry`; mốc N5a giữ ở `checkpoint/n5a` = `d937565`); chưa push/deploy/production.** Trả hàng NCC và khách trả một phần lưu Outbox trước khi gửi (`supplier-return.v1`, `partial-return.v1`), dấu `offline-<mã>` cùng giao dịch; mất phản hồi thì đóng phiếu, báo "chưa xác minh", xử lý ở Trạng thái đồng bộ (kiểm tra, gửi lại thủ công, chủ khóa mã). Gửi lần đầu và gửi lại cùng điều kiện: phiếu nhập/đơn, lượt trả, công nợ, kiểm kê lô, quỹ hoàn, sổ nợ khách không đổi; giữ ngày lập. Phiếu trả một phần/thu nợ chưa rõ chặn trả tiếp và trả toàn bộ cùng đơn; trả toàn bộ thêm kiểm dữ liệu cũ (kiểm kê, sổ nợ, quỹ). Không đổi Rules, schema Drift. Bằng chứng: analyze sạch, toàn bộ suite 739/739 (18 ca mới `test/return_slip_test.dart`). Chưa chạy Rules Emulator, Web, Windows integration cho đường mới (để nghiệm thu cuối).
+  - **N5b — checkpoint local 05/12 (commit trên `n5a/money-entry`; mốc N5a giữ ở `checkpoint/n5a` = `d937565`); chưa push/deploy/production.** Trả hàng NCC và khách trả một phần lưu Outbox trước khi gửi (`supplier-return.v1`, `partial-return.v1`), dấu `offline-<mã>` cùng giao dịch; mất phản hồi thì đóng phiếu, báo "chưa xác minh", xử lý ở Trạng thái đồng bộ (kiểm tra, gửi lại thủ công, chủ khóa mã). Gửi lần đầu và gửi lại cùng điều kiện: phiếu nhập/đơn, lượt trả, công nợ, kiểm kê lô, quỹ hoàn, sổ nợ khách không đổi; giữ ngày lập. Phiếu trả một phần/thu nợ chưa rõ chặn trả tiếp và trả toàn bộ cùng đơn; trả toàn bộ thêm kiểm dữ liệu cũ (kiểm kê, sổ nợ, quỹ). Không đổi Rules, schema Drift. Bằng chứng: analyze sạch, toàn bộ suite 739/739 (18 ca mới `test/return_slip_test.dart`). Rules và Windows cho đường mới đã thử ở nghiệm thu cuối 05/12; chưa chạy Web release + Emulator.
     - Giới hạn: máy khác lập phiếu mới sau khi đã đồng bộ vẫn là lượt trả mới hợp lệ; kiểm kê thực tế làm trước khi mở phiếu không phân biệt được; máy bản cũ ghi thẳng; Rules chưa cưỡng chế dấu (PH1/PH2); trả toàn bộ không qua Outbox (dựa trạng thái đơn); trả hàng từ Super Admin chưa đánh giá.
     - Đọc mã, chưa tái hiện: Rules giới hạn `businessEntries.note` 12000 ký tự, phiếu trả một phần lưu cả đơn gốc nên đơn rất nhiều dòng có thể bị từ chối.
   - **N5a — nghiệm thu mức checkpoint local ngày 05/12 (ChatGPT), CHƯA nghiệm thu production; chưa push, deploy.** Checkpoint là commit local trên nhánh `n5a/money-entry`, con trực tiếp của `dc56116`; `main`, `checkpoint/n1`, `n4/paid-receipt` giữ nguyên. Mười loại chứng từ được lưu Outbox trước khi gửi, dấu `offline-<mã>` cùng giao dịch, dùng chung đường gửi với N4; gửi lại thủ công giữ nguyên mã và nội dung, có kiểm điều kiện gốc; đặt số dư/kiểm quỹ không gửi lại; chỉ chủ khóa mã, bắt buộc lý do. Không đổi Rules, schema Drift, cấu hình Firebase. Production vẫn gửi Outbox thủ công và chưa có bản vá.
@@ -77,7 +95,7 @@ Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trư
   - **Bằng chứng (máy chủ giả và Emulator demo):** qua hộp thoại thật, `supplierPay` và chi phí ghi hai lần; probe Flutter 24/24, Rules 6/6, phát lại 12 dạng bộ ghi kèm dấu 12/12. Chưa chạy Web release + Emulator, thiết bị thật, Windows integration.
   - **Quyết định duyệt N5a (ChatGPT, 05/12):** dùng chung cơ chế N1/N4; cho gửi lại thủ công khi chứng minh được an toàn (giữ mã, nội dung, đối tượng, ngày, điều kiện gốc); không gửi lại mù quáng đặt số dư/kiểm quỹ; "không thấy trên máy chủ" chưa phải thất bại; tách trả hàng thành N5b; gộp PH1/PH2 thành đợt Rules chung sau N5. Hai mục trên mô tả hiện trạng trước khi sửa.
   - **Phát hiện ngoài phạm vi, mới đọc mã, chưa tái hiện:** tạo chuyến giao có thể trùng (`lib/ui/operations.dart`, chi phí giao vào báo cáo lãi); nhân viên có thể tạo trước `reconcile-<requestId>` làm mất dòng nhật ký khi chủ đóng đối chiếu N1 (liên quan PH2).
-- **Windows integration chưa ổn định — phải xác minh dứt điểm TRƯỚC nghiệm thu phát hành:** `integration_test/firebase_sync_test.dart` hỏng 3 lượt liên tiếp ngày 04/12 (`deadline-exceeded` khi đọc dữ liệu); bản sao tạm chỉ đổi tên hai ứng dụng Firebase phụ đạt 2/2 (`n1-r2-windows-it-4.log`). Nghi bộ đệm Firestore trên máy của `emulator-second`/`admin-reconnect` còn từ Emulator cũ, có thể cũng là lý do lượt hỏng ghi trước đó; chưa chứng minh. Chưa sửa test, chưa xóa bộ đệm; không coi Windows integration là đã đạt.
+- **Windows integration (đã giải quyết 05/12, xem PH6):** lượt hỏng 04–05/12 với `deadline-exceeded` do bộ đệm Firestore demo cũ trên đĩa.
 - **N1 còn tồn, nghiệm thu trước phát hành (không xử lý trong đợt N4):** (1) Windows integration chưa ổn định; (2) ba loại bản ghi chưa có lối ra và khóa nêu trên; (3) Rules chưa cưỡng chế "chỉ chủ" cho nhật ký `reconcile-*`; (4) bản tự đồng bộ: lỗi tạm thời được tự gửi lại rồi bị từ chối vẫn bỏ được; (5) chưa thử thiết bị thật, tắt tiến trình thật, iOS/Android; bộ đếm kiểm tra tự động chỉ trong bộ nhớ; (6) toàn bộ suite và Rules test đã chạy lại trong đợt N4 trên mã đã gồm checkpoint N1 (xem mục N4); Windows integration thì chưa.
 - **Phát hiện ngoài phạm vi, chưa sửa:** thanh "Đã đồng bộ" không đổi khi không tới được máy chủ; phiếu tạm lập lúc đó chỉ gửi ở lượt đồng bộ sau; `accounts.dart` tự gọi `runTransaction`; `main.dart` đặt mặc định `AUTO_SYNC_OUTBOX`/`ALLOW_PRODUCTION_AUTO_SYNC` = true (script build gửi thủ công truyền false); dòng chữ "tự đồng bộ" vẫn hiện trên bản gửi thủ công.
 - Vấn đề UI chính: Công nợ khách khuất cột Còn nợ (cả Windows tối đa); Bán hàng không thấy sản phẩm ở zoom 200%; Windows ở cỡ tối thiểu chuyển sang giao diện điện thoại; bảng Hóa đơn và Super Admin khuất cột ở màn hẹp.
