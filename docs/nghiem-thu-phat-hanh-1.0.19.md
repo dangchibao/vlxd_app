@@ -1,6 +1,14 @@
 # Nghiệm thu phát hành 1.0.19+20
 
-Chuẩn bị ngày 05/12/2026. **Rules đã deploy 05/12 16:22 (chủ duyệt). Chưa push, chưa deploy Hosting, chưa cài app mới.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+Chuẩn bị ngày 05/12/2026. **Đã deploy (chủ duyệt từng bước): Rules 05/12 16:22, Web/PWA 1.0.19 05/12 16:52. Chưa push, chưa cài bộ cài Windows, chưa deploy Super Admin.** Mọi bước có tác động thật tiếp theo cần chủ đồng ý riêng.
+
+## Deploy Web/PWA (bước 3) — xong
+
+- Trước: Hosting `0e2bf9e8f7104521` (1.0.18). Sau: `b2e09fc318ba5ca6`, manifest `FA67A49ACAF3210FF726A0AB`, `version.json` 1.0.19+20; 41 file đang phục vụ trùng gói `.qa/release-1.0.19/public`; billing tắt. Chỉ deploy Hosting.
+- Mở trang chính thức bằng trình duyệt tạm (máy tính và khổ điện thoại, không đăng nhập) 8/8: hai cửa hàng, cache đúng bản mới, tải lại khi mất mạng, không lỗi chưa bắt.
+- Deploy khi chủ chưa xác nhận bản 1.0.18 ghi được sau khi đổi Rules.
+- Chưa kiểm: đăng nhập và ghi dữ liệu trên bản mới, PWA đã cài trên điện thoại tự nhận bản mới.
+- Quay lui Web: lệnh ở mục "Trước khi cập nhật".
 
 ## Gói để chủ kiểm tra trực tiếp (05/12)
 
@@ -22,14 +30,14 @@ Mã ứng dụng không đổi từ lúc đóng gói, nên bản chính thức d
 - Windows DEMO lưu dữ liệu ở `%APPDATA%\vn.bayhai\vlxdDEMO`, tách khỏi bản đang dùng; không có đăng nhập, Outbox. Không dựng bản Windows nối Emulator vì chưa xác minh được là không đụng phiên đăng nhập đã lưu của bản đang dùng.
 - Super Admin thử chạy từ mã nguồn hiện tại với bộ Rules ứng viên riêng của nó, không phải Rules production.
 
-### Bản chính thức (chưa dùng lúc này)
+### Bản chính thức
 
 Thư mục `D:\app\vlxd_app\release\1.0.19-chinh-thuc`, hash trong `SHA256.txt`. Các bản này nối Firebase **thật**.
 
 | Gói | File | Ghi chú |
 |---|---|---|
 | Windows | `VLXD_App_Setup_1.0.19.exe` | Chạy là ghi đè bản 1.0.18 đang dùng |
-| Web/PWA | `VLXD_Web_1.0.19.zip` (manifest `FA67A49ACAF3210FF726A0AB`) | Chưa deploy Hosting |
+| Web/PWA | `VLXD_Web_1.0.19.zip` (manifest `FA67A49ACAF3210FF726A0AB`) | Đã deploy Hosting 05/12 |
 | Super Admin | `VLXD_SuperAdmin_bundle_1.0.19.zip` (kèm thư mục giải nén cùng tên) | Bundle dựng mới, khóa `RELEASE_READY=false`, chưa deploy |
 
 ### Đã mở thử
@@ -94,7 +102,7 @@ firebase deploy --only hosting --project vlxd-bay-hai --config .qa\official-1.0.
 
 1. ~~Deploy Rules (gồm điều kiện hồ sơ nhà cung cấp trên phiếu nhập và PH1/PH2).~~ Xong 05/12.
 2. Dùng bản 1.0.18 đang chạy, ghi một thao tác bình thường mỗi cửa hàng: vẫn được nhận.
-3. Deploy Hosting từ thư mục gói Web; đối chiếu mã manifest đang phục vụ.
+3. ~~Deploy Hosting từ thư mục gói Web; đối chiếu mã manifest đang phục vụ.~~ Xong 05/12.
 4. Cài bộ cài Windows 1.0.19 (giữ bộ cài 1.0.18 để quay lui).
 5. Tải lại Web/PWA trên từng điện thoại cho đến khi nhận bản mới.
 
