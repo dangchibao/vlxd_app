@@ -74,6 +74,23 @@ void main() {
       }
     });
   }
+  testWidgets('Đăng nhập bỏ trống: nói ô còn thiếu', (tester) async {
+    final c = Get.put(ShopController(MemoryRepository(), ShopData.empty()));
+    Get.put<SessionController>(PreviewSession(c));
+    await tester.pumpWidget(const BayHaiApp());
+    await tester.pumpAndSettle();
+    final submit = find.widgetWithText(FilledButton, 'Đăng nhập');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nhập tài khoản'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'chu');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(find.text('Nhập mật khẩu.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'scan requires explicit confirmation and unknown codes do not add',
     (tester) async {

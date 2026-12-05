@@ -126,8 +126,25 @@ class FirebaseLoginPage extends StatefulWidget {
 }
 
 class _FirebaseLoginPageState extends State<FirebaseLoginPage> {
-  final account = TextEditingController(), password = TextEditingController();
+  // Signing in replaces this page with a spinner; a failed attempt must not
+  // make the account name be typed again.
+  static String _typedAccount = '';
+  final account = TextEditingController(text: _typedAccount),
+      password = TextEditingController();
   bool obscure = true;
+  String? missing;
+
+  void _submit(SessionController session) {
+    final note = account.text.trim().isEmpty
+        ? 'Nhập tài khoản, số điện thoại hoặc email.'
+        : password.text.isEmpty
+        ? 'Nhập mật khẩu.'
+        : null;
+    setState(() => missing = note);
+    if (note != null) return;
+    _typedAccount = account.text;
+    session.signIn(account.text, password.text);
+  }
   @override
   void dispose() {
     account.dispose();
@@ -178,8 +195,7 @@ class _FirebaseLoginPageState extends State<FirebaseLoginPage> {
                         controller: password,
                         obscureText: obscure,
                         autofillHints: const [AutofillHints.password],
-                        onSubmitted: (_) =>
-                            session.signIn(account.text, password.text),
+                        onSubmitted: (_) => _submit(session),
                         decoration: InputDecoration(
                           labelText: 'Mật khẩu',
                           suffixIcon: IconButton(
@@ -194,18 +210,18 @@ class _FirebaseLoginPageState extends State<FirebaseLoginPage> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      if (session.error != null)
+                      if ((missing ?? session.error) != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 16),
                           child: Text(
-                            session.error!,
+                            (missing ?? session.error)!,
                             style: const TextStyle(color: Colors.red),
                           ),
                         ),
                       FilledButton(
                         onPressed: session.loading
                             ? null
-                            : () => session.signIn(account.text, password.text),
+                            : () => _submit(session),
                         child: const Text('Đăng nhập'),
                       ),
                       TextButton(
