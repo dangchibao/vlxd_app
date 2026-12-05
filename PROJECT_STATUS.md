@@ -9,10 +9,22 @@ Nguyên tắc: mục "Nguyên tắc của đợt hoàn thiện" trong AGENTS.md.
 | # | Nhóm | Trạng thái |
 |---|---|---|
 | 1 | N5b: chống ghi trùng trả hàng NCC, trả hàng khách | xong mức checkpoint local 05/12 (mục N5b dưới) |
-| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | đang sàng lọc |
-| 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | chưa |
+| 2 | PH1–PH8: chỉ giữ vấn đề ảnh hưởng an toàn dữ liệu/nghiệp vụ; đổi Rules phải xin duyệt | xong phần mã 05/12; PH1/PH2 chờ duyệt đổi Rules; PH6 ở nghiệm thu cuối |
+| 3 | Logic nghiệp vụ; kiểm tra dữ liệu nhập đúng/sai/thiếu và thông báo | đang làm |
 | 4 | UI/UX: N2, N3; chuẩn hóa Web/PWA, Windows, Super Admin | chưa |
 | 5 | Nghiệm thu cuối (suite, Rules, Windows integration, build) | chưa |
+
+### Kết quả sàng lọc PH1–PH8 — 05/12 (commit local, chưa push/deploy)
+
+Nội dung gốc của từng mục ở phần "Điều kiện BẮT BUỘC trước phát hành" bên dưới.
+
+- **PH1, PH2 — chờ duyệt:** cần đổi Rules (chỉ chủ tạo được dấu `reconcile-*`/`abandon-*`/khóa mã; chặn dấu giả và buộc chứng từ đi kèm dấu). Chưa đổi.
+- **PH3 — giảm rủi ro:** lưu lại trong cùng hộp thoại không ghi trùng; tạo hàng mới kèm phiếu nhập bị từ chối nếu đã có hàng cùng tên, quy cách, đơn vị, nhà cung cấp. Đường này vẫn không qua Outbox; đổi một trong bốn yếu tố thì không nhận ra.
+- **PH4 — đã vá:** phiếu nhập lưu số lần kiểm kho lúc lập; đã kiểm thêm thì không ghi. Phiếu lưu từ trước giữ cách cũ.
+- **PH5 — đã mở lối ra:** chủ đóng được đơn bán chưa xác minh mà máy chủ không có (kể cả bán âm, bị từ chối sau lượt chưa rõ): dấu `abandon-<mã>` cùng giao dịch, mã không ghi được nữa. Thay quyết định N1 "giữ bản ghi". Còn lại, chấp nhận giữ: bản của tài khoản khác trên cùng máy chủ không xử lý được; phạm vi khóa khác giữ nguyên; phép đoán "chứng từ giống ghi sau" chỉ dùng để từ chối gửi lại.
+- **PH6 — để nghiệm thu cuối.**
+- **PH7 — đã vá hai đường:** chuyến giao giữ một mã mỗi hộp thoại; không sửa tay lương khi máy còn `salaryPay` chưa xác minh của dòng đó. Chấp nhận giữ: các đường ghi thẳng chỉ dựa trạng thái/mã gốc/số tuyệt đối; trả NCC từ Super Admin chưa đánh giá.
+- **PH8 — chấp nhận là giới hạn**, không thêm mã.
 
 ## UI/UX Giai đoạn 0, đo hiện trạng — 04/12/2026
 
