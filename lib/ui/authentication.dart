@@ -22,20 +22,7 @@ class FirebaseGate extends StatelessWidget {
           );
         }
         if (shop.actor != null) {
-          if (shop.syncing) {
-            return const Scaffold(
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 16),
-                    Text('Đang tải dữ liệu cửa hàng…'),
-                  ],
-                ),
-              ),
-            );
-          }
+          if (shop.syncing) return const FirstLoadPage();
           if (shop.syncError != null && !shop.showingOfflineSnapshot) {
             return _StoreConnectionPage(
               session: session,
@@ -47,6 +34,59 @@ class FirebaseGate extends StatelessWidget {
         }
         return const FirebaseLoginPage();
       },
+    ),
+  );
+}
+
+/// The first download on this device. After a while it says why it takes long,
+/// so the app is not closed halfway.
+class FirstLoadPage extends StatefulWidget {
+  const FirstLoadPage({super.key});
+
+  @override
+  State<FirstLoadPage> createState() => _FirstLoadPageState();
+}
+
+class _FirstLoadPageState extends State<FirstLoadPage> {
+  late final Timer _timer = Timer(
+    const Duration(seconds: 12),
+    () => setState(() => _slow = true),
+  );
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer;
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            const Text('Đang tải dữ liệu cửa hàng…'),
+            if (_slow) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Kết nối chậm. Vui lòng giữ ứng dụng mở.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -71,9 +111,8 @@ class _StoreConnectionPage extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // The error code stays behind the "copy details" button.
             Text(message, textAlign: TextAlign.center),
-            if (failure != null)
-              Text(failure.toString(), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             FilledButton(
               onPressed: session.refreshFromServer,

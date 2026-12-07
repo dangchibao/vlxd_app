@@ -2,17 +2,77 @@ part of 'app.dart';
 
 const _shortSalesHeight = 430.0;
 
-class SalesPage extends StatelessWidget {
+/// Height of [box] as if the on-screen keyboard were closed. The Scaffold
+/// removes the keyboard from the MediaQuery below it, so read the view.
+double _heightWithoutKeyboard(BuildContext context, BoxConstraints box) =>
+    box.maxHeight +
+    MediaQueryData.fromView(View.of(context)).viewInsets.bottom;
+
+/// The cart sheet ends above the on-screen keyboard, so a field being typed in
+/// scrolls into view and the checkout buttons stay reachable.
+Future<void> showCartSheet(BuildContext context) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (sheet) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+    child: SizedBox(
+      height: MediaQuery.sizeOf(sheet).height * .9,
+      child: SafeArea(
+        top: false,
+        child: GetBuilder<ShopController>(
+          builder: (_) => const CartPanel(compact: true),
+        ),
+      ),
+    ),
+  ),
+);
+
+class SalesPage extends StatefulWidget {
   const SalesPage({super.key});
   @override
-  Widget build(BuildContext context) {
+  State<SalesPage> createState() => _SalesPageState();
+}
+
+class _SalesPageState extends State<SalesPage> {
+  // Has focus while a field of this page has it.
+  final _inside = FocusNode(canRequestFocus: false, skipTraversal: true);
+  bool? _mobile;
+
+  /// The on-screen keyboard makes the screen lower. Switching layout while the
+  /// user types would rebuild the field elsewhere and close the keyboard again.
+  bool _useMobile(bool measured) {
+    final typing =
+        _inside.hasFocus &&
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null;
+    if (_mobile == null || !typing) _mobile = measured;
+    return _mobile!;
+  }
+
+  @override
+  void dispose() {
+    _inside.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: _inside,
+    includeSemantics: false,
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) {
     final c = Get.find<ShopController>();
     return LayoutBuilder(
       builder: (context, box) {
         // Mobile-first sales layout; desktop and tablet keep their old widgets.
         // A low screen (zoomed in, or a phone on its side) uses it too: there
         // the whole page scrolls, so the products can always be reached.
-        if (box.maxWidth < 600 || box.maxHeight < _shortSalesHeight) {
+        if (_useMobile(box.maxWidth < 600 ||
+            _heightWithoutKeyboard(context, box) < _shortSalesHeight)) {
           return VlxdMobileSalesView();
         }
         final catalogue = Column(
@@ -239,17 +299,7 @@ class SalesPage extends StatelessWidget {
                       ),
                     ),
                     FilledButton.icon(
-                      onPressed: () => showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        builder: (ctx) => SizedBox(
-                          height: MediaQuery.sizeOf(ctx).height * .9,
-                          child: GetBuilder<ShopController>(
-                            builder: (_) => const CartPanel(compact: true),
-                          ),
-                        ),
-                      ),
+                      onPressed: () => showCartSheet(context),
                       icon: const Icon(Icons.shopping_bag_outlined),
                       label: const Text('Xem giỏ hàng'),
                     ),

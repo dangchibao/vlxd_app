@@ -22,23 +22,6 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
     });
   }
 
-  Future<void> _openCart(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * .90,
-        child: SafeArea(
-          top: false,
-          child: GetBuilder<ShopController>(
-            builder: (_) => const CartPanel(compact: true),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _action({
     required String label,
     required IconData icon,
@@ -353,7 +336,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
     color: Colors.white,
     child: InkWell(
       key: const ValueKey('mobile-sales-open-cart'),
-      onTap: () => _openCart(context),
+      onTap: () => showCartSheet(context),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
@@ -385,7 +368,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
               ),
             ),
             FilledButton.icon(
-              onPressed: () => _openCart(context),
+              onPressed: () => showCartSheet(context),
               icon: const Icon(Icons.shopping_bag_outlined, size: 18),
               label: const Text('Xem giỏ'),
               style: FilledButton.styleFrom(
@@ -422,8 +405,10 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         )
         .toList();
 
-    final header = <Widget>[
-        Container(
+    // The search field always stays first, above the list. Moving it into the
+    // list when the keyboard makes the screen low would rebuild it, drop its
+    // focus and close the keyboard.
+    final search = Container(
           color: const Color(0xFFF4F7FC),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 3),
           child: TextFormField(
@@ -444,7 +429,8 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
               ),
             ),
           ),
-        ),
+        );
+    final header = <Widget>[
         _quickActions(context, c),
         SizedBox(
           height: MediaQuery.textScalerOf(context).scale(43).clamp(43.0, 72.0).toDouble(),
@@ -495,6 +481,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         final above = short ? header : const <Widget>[];
         return Column(
           children: [
+            search,
             if (!short) ...header,
             Expanded(
               child: visible.isEmpty && !short

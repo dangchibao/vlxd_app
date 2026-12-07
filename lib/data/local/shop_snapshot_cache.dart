@@ -63,6 +63,20 @@ class ShopSnapshotCache {
   Future<void> save(String uid, ShopData data, {int? revision}) =>
       _save(uid, 'shop', {...data.toJson(), '_cacheRevision': ?revision});
 
+  /// The server confirmed the saved data again: only its time changes, without
+  /// writing megabytes of unchanged data. False if nothing is saved.
+  Future<bool> confirm(String uid) async {
+    await _initialize();
+    final rows = await db.customUpdate(
+      "UPDATE offline_shop_cache SET saved_at = ? WHERE uid = ? AND kind = 'shop'",
+      variables: [
+        Variable.withInt(DateTime.now().millisecondsSinceEpoch),
+        Variable.withString(uid),
+      ],
+    );
+    return rows > 0;
+  }
+
   Future<({ShopData data, DateTime at})?> load(String uid) async {
     final row = await _read(uid, 'shop');
     return row == null ? null : (data: ShopData.fromJson(row.data), at: row.at);

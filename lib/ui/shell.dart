@@ -190,16 +190,17 @@ class ShopShell extends StatelessWidget {
                                   !c.isLive
                                       ? 'DỮ LIỆU MẪU • Lưu trên thiết bị này'
                                       : [
-                                          if (c.showingOfflineSnapshot)
-                                            'Đang kết nối lại'
+                                          if (c.showingOfflineSnapshot &&
+                                              c.refreshing)
+                                            'Đang kết nối…'
                                           else if (c.refreshing)
-                                            'Đang kiểm tra Firebase…'
+                                            'Đang cập nhật…'
                                           else if (c.syncError != null)
                                             c.syncError!
                                           else if (c.lastServerSyncAt != null)
-                                            'Đã đồng bộ dữ liệu',
-                                          if (c.readFailure case final failure?)
-                                            failure.toString(),
+                                            'Dữ liệu đã mới nhất',
+                                          // The error code stays behind the
+                                          // "copy details" button.
                                           if (c.snapshotAt case final at?)
                                             'Dữ liệu xác nhận lúc ${DateFormat('dd/MM HH:mm:ss').format(at)}',
                                         ].join(' • '),
@@ -215,9 +216,26 @@ class ShopShell extends StatelessWidget {
                               if (c.isLive)
                                 IconButton(
                                   tooltip: c.showingOfflineSnapshot ? 'Thử lại' : 'Đồng bộ dữ liệu ngay',
-                                  onPressed: c.busy || c.refreshing
+                                  // While a check runs, a tap joins it.
+                                  onPressed: c.busy
                                       ? null
-                                      : () => Get.find<SessionController>().refreshFromServer(),
+                                      : () async {
+                                          final messenger =
+                                              ScaffoldMessenger.maybeOf(context);
+                                          final result = await Get.find<
+                                            SessionController
+                                          >().syncNow();
+                                          messenger
+                                            ?..hideCurrentSnackBar()
+                                            ..showSnackBar(
+                                              SnackBar(
+                                                content: Text(result),
+                                                duration: const Duration(
+                                                  seconds: 3,
+                                                ),
+                                              ),
+                                            );
+                                        },
                                   icon: const Icon(Icons.sync, size: 20),
                                 ),
                             ],

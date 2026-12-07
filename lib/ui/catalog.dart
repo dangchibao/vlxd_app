@@ -135,6 +135,23 @@ class ProductPicture extends StatefulWidget {
   State<ProductPicture> createState() => _ProductPictureState();
 }
 
+/// Flutter caches a decoded photo by its byte list. A list scrolled away and
+/// back must get the same list, or the photo is decoded again (blank for a
+/// moment) and kept twice in memory. Photos are at most 40 KB each.
+final _photoBytes = <String, Uint8List>{};
+
+Uint8List? _decodedPhoto(String image) {
+  final known = _photoBytes.remove(image);
+  try {
+    final bytes = known ?? base64Decode(image);
+    _photoBytes[image] = bytes; // Last used goes to the end.
+    if (_photoBytes.length > 300) _photoBytes.remove(_photoBytes.keys.first);
+    return bytes;
+  } on FormatException {
+    return null;
+  }
+}
+
 class _ProductPictureState extends State<ProductPicture> {
   String? _source;
   Uint8List? _bytes;
@@ -145,11 +162,7 @@ class _ProductPictureState extends State<ProductPicture> {
     final image = product.images.firstOrNull;
     if (image != _source) {
       _source = image;
-      try {
-        _bytes = image == null ? null : base64Decode(image);
-      } on FormatException {
-        _bytes = null;
-      }
+      _bytes = image == null ? null : _decodedPhoto(image);
     }
     return _bytes;
   }

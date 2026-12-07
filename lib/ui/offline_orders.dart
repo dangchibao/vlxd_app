@@ -26,6 +26,14 @@ class OfflineOrdersPage extends StatefulWidget {
   State<OfflineOrdersPage> createState() => _OfflineOrdersPageState();
 }
 
+/// Which transactions this screen lists. The Outbox stays on the device that
+/// created it and is never copied or sent from another device.
+const _scopeText =
+    'Chỉ hiện giao dịch được lưu chờ gửi trên chính máy này, bằng tài khoản '
+    'đang đăng nhập. Giao dịch của máy khác không hiện ở đây. Giao dịch gửi '
+    'thành công ngay khi tạo không lưu ở đây, xem trong các mục như Hóa đơn. '
+    'Trên iPhone, ứng dụng ngoài màn hình chính và Safari lưu riêng.';
+
 class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   late Stream<List<PendingOperation>> _operations;
   String _searchText = '';
@@ -1087,7 +1095,14 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
         final items = snapshot.data ?? const <PendingOperation>[];
         if (items.isEmpty) {
           return const Center(
-            child: Text('Chưa có đơn offline của tài khoản này trên thiết bị.'),
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'Máy này không có giao dịch chờ gửi của tài khoản đang đăng nhập.\n\n'
+                '$_scopeText',
+                textAlign: TextAlign.center,
+              ),
+            ),
           );
         }
         final pendingCount = items
@@ -1142,6 +1157,11 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                         ? 'Bản này không tự gửi. Mở từng giao dịch để kiểm tra và gửi.'
                         : 'Giao dịch hợp lệ tự đồng bộ khi có mạng và phiên đăng nhập hợp lệ.',
                     style: const TextStyle(color: Color(0xFF526780), fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    _scopeText,
+                    style: TextStyle(color: Color(0xFF526780), fontSize: 13),
                   ),
                   const SizedBox(height: 12),
                   TextField(

@@ -489,6 +489,9 @@ class ShopController extends GetxController {
     if (actor?.id != user.id) _clearProductFilters();
     actor = user;
     _serverRefresh = null;
+    _refreshStartedAt = null;
+    serverRevision = null;
+    _appliedSnapshot = null;
     _refreshAgain = false;
     lastServerSyncAt = null;
     snapshotAt = null;
@@ -509,7 +512,7 @@ class ShopController extends GetxController {
         snapshotAt = cached.at;
         showingOfflineSnapshot = true;
         syncing = false;
-        syncError = 'Đang kết nối lại';
+        syncError = 'Đang kết nối…';
         update();
       }
     } catch (_) {
@@ -539,12 +542,27 @@ class ShopController extends GetxController {
         !StoreReadFailure.accessDenied(readFailure?.code ?? '');
     syncing = false;
     syncError = showingOfflineSnapshot
-        ? 'Đang kết nối lại'
-        : 'Chưa tải được dữ liệu cửa hàng từ Firebase.';
+        ? 'Kết nối chậm. Đang dùng dữ liệu lần cuối.'
+        : 'Không thể kết nối. Thử lại.';
     update();
   }
 
-  Future<void> refreshFromServer({bool recheckIfRunning = false}) {
+  /// Revision of the store data last confirmed by the server.
+  int? serverRevision;
+  int _confirmations = 0;
+  DateTime? _refreshStartedAt;
+  (String, int, int)? _appliedSnapshot;
+
+  /// How long the running server check has waited.
+  Duration get refreshingFor => _refreshStartedAt == null
+      ? Duration.zero
+      : DateTime.now().difference(_refreshStartedAt!);
+
+  /// [unlessConfirmedWithin] skips a check right after one that succeeded.
+  Future<void> refreshFromServer({
+    bool recheckIfRunning = false,
+    Duration? unlessConfirmedWithin,
+  }) {
     final user = actor;
     if (user == null || repository is! TransactionalShopRepository) {
       return Future<void>.value();
@@ -553,11 +571,61 @@ class ShopController extends GetxController {
       _refreshAgain = _refreshAgain || busy || recheckIfRunning;
       return _serverRefresh ?? Future<void>.value();
     }
+    final last = lastServerSyncAt;
+    if (unlessConfirmedWithin != null &&
+        last != null &&
+        !showingOfflineSnapshot &&
+        DateTime.now().difference(last) < unlessConfirmedWithin) {
+      return Future<void>.value();
+    }
     final generation = _session;
     final task = _pullFromServer(user, generation);
     _serverRefresh = task;
+    _refreshStartedAt = DateTime.now();
     update();
     return task;
+  }
+
+  /// Reopens the server connection, never while this device is writing.
+  /// [afterAbsence]: the app was in the background long enough for a download
+  /// in progress to be dead.
+  Future<bool> reconnectServer({bool afterAbsence = false}) async {
+    final live = repository;
+    if (live is! FirestoreRepository ||
+        busy ||
+        _sending.isNotEmpty ||
+        (!afterAbsence && live.downloadingEverything)) {
+      return false;
+    }
+    return live.reconnect();
+  }
+
+  void reopenConnection() => unawaited(
+    reconnectServer().then<void>((_) {}).catchError((Object _) {}),
+  );
+
+  /// The sync button. Joins a check already running and answers within
+  /// [limit]; reports success only once the server has confirmed the data.
+  Future<String> syncNow({Duration limit = const Duration(seconds: 15)}) async {
+    if (actor == null) return 'Không thể kết nối. Thử lại.';
+    final confirmations = _confirmations;
+    final before = serverRevision;
+    // A check waiting this long is stuck on a dropped connection. Not awaited:
+    // the answer below must arrive within [limit] whatever happens.
+    if (refreshingFor > const Duration(seconds: 12)) reopenConnection();
+    try {
+      await refreshFromServer().timeout(limit);
+    } on TimeoutException {
+      // Keeps running; the banner shows the outcome.
+    }
+    if (_confirmations != confirmations) {
+      return before != null && before == serverRevision
+          ? 'Dữ liệu đã mới nhất.'
+          : 'Đã cập nhật dữ liệu.';
+    }
+    return refreshing && snapshotAt != null
+        ? 'Kết nối chậm. Đang dùng dữ liệu lần cuối.'
+        : 'Không thể kết nối. Thử lại.';
   }
 
   Future<void> _pullFromServer(Actor user, int generation) async {
@@ -569,10 +637,18 @@ class ShopController extends GetxController {
               ? await live.loadConfirmed()
               : await readStoreWithRetry(
                   token: (force) => token(user.id, force),
-                  read: (timeout) => live.loadConfirmed(timeout: timeout),
+                  // The repository limits each step itself: 10 s for the
+                  // small revision document, longer for downloading it all.
+                  read: (_) => live.loadConfirmed(
+                    timeout: const Duration(seconds: 20),
+                    fullTimeout: const Duration(seconds: 120),
+                  ),
+                  firstTimeout: const Duration(seconds: 135),
+                  retryTimeout: const Duration(seconds: 135),
                   step: 'Tải dữ liệu cửa hàng',
                   isCurrent: () => generation == _session,
                   onFailure: StoreConnectionLog.add,
+                  reconnect: reconnectServer,
                 )
           : (data: await live.load(), revision: null);
       if (generation != _session) return;
@@ -591,6 +667,7 @@ class ShopController extends GetxController {
     } finally {
       if (generation == _session) {
         _serverRefresh = null;
+        _refreshStartedAt = null;
         update();
         _drainServerRefresh();
       }
@@ -628,23 +705,39 @@ class ShopController extends GetxController {
 
   void _applyServerSnapshot(Actor user, ShopData next, {int? revision}) {
     data = next;
+    serverRevision = revision;
+    _confirmations++;
     snapshotAt = lastServerSyncAt = DateTime.now();
     showingOfflineSnapshot = false;
     syncing = false;
     syncError = null;
     readFailure = null;
     update();
-    _scheduleCatalogSupplierCodes();
+    // The same revision is the same data: nothing to look through or rewrite.
+    final key = revision == null ? null : (user.id, revision, next.adminEpoch);
+    final unchanged = key != null && key == _appliedSnapshot;
+    _appliedSnapshot = key;
+    if (!unchanged) _scheduleCatalogSupplierCodes();
     // Server data only. Outbox and drafts are stored independently.
     final cache = _snapshotCache;
     if (cache != null) {
-      unawaited(cache.save(user.id, next, revision: revision).catchError((Object _) {}));
+      unawaited(() async {
+        try {
+          if (unchanged && await cache.confirm(user.id)) return;
+          await cache.save(user.id, next, revision: revision);
+        } catch (_) {
+          _appliedSnapshot = null;
+        }
+      }());
     }
   }
 
   Future<void> clearSession() async {
     ++_session;
     _serverRefresh = null;
+    _refreshStartedAt = null;
+    serverRevision = null;
+    _appliedSnapshot = null;
     _refreshAgain = false;
     _catalogSupplierTimer?.cancel();
     _catalogSupplierTimer = null;

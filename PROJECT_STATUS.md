@@ -2,6 +2,40 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
+## Rà soát hiệu năng và ổn định Web/PWA — 07/12/2026 (commit local, CHƯA deploy)
+
+Phạm vi: 6 lỗi người dùng gặp và rà soát mở rộng. Đo trên Edge + Firebase Emulator `demo-vlxd-tests`, CPU chậm 4 lần; **chưa thử trên iPhone/Android thật**. Không đụng Rules, schema, xác thực, Outbox hay dữ liệu thật.
+
+**P0 — đã sửa**
+- Mạng chậm không tải nổi dữ liệu lần đầu: lượt thử 25 s rồi 12 s, hết lượt là báo lỗi (thử 1,6 Mbps, 100 hàng có ảnh: sau 170 s vẫn chưa vào được). Nay tải toàn bộ được chờ 120 s, không bị mở lại kết nối giữa chừng; sau 12 s màn chờ báo "Kết nối chậm". Cùng cấu hình: vào được sau 45 s.
+
+**P1 — đã sửa**
+- Đăng nhập xong phải tải lại mới đồng bộ; bấm đồng bộ chờ rất lâu: không có gì mở lại kết nối Firestore bị treo. Nay đọc tài liệu nhỏ quá 10 s (hoặc quay lại sau 30 s ở nền) thì tắt/bật mạng Firestore (không khi đang ghi, tối đa 20 s một lần, không được treo); nút đồng bộ trả lời trong 15 s, chỉ báo thành công khi máy chủ xác nhận.
+- Ô tìm kiếm Bán hàng mất bàn phím: ô bị dời vào danh sách khi thân trang thấp hơn 430 px. Nay ô luôn đứng đầu.
+- Bàn phím che ô nhập và nút thanh toán trong giỏ trên điện thoại: bottom sheet cao cố định 90%. Nay giỏ kết thúc trên bàn phím.
+- Giật/đứng màn hình khi dữ liệu có nhiều ảnh: mỗi lần kiểm tra máy chủ sao chép toàn bộ dữ liệu qua JSON và ghi lại bản lưu dù không đổi. Nay sao chép theo cấu trúc; revision không đổi thì chỉ cập nhật giờ xác nhận. Đo cùng cấu hình (400 hàng có ảnh, 200 khách, 1200 đơn): đăng nhập tới dữ liệu mới nhất 24 s → 10 s; giao diện còn bận sau đó 15 s → 4 s; lần đứng dài nhất 10 s → 2,6 s.
+
+**P2 — đã sửa**
+- Ảnh sản phẩm giải mã lại mỗi lần cuộn quay lại, giữ trùng trong RAM.
+- Mã lỗi kỹ thuật (`deadline-exceeded`) hiện trên thanh trạng thái; nay chỉ còn ở "Sao chép chi tiết".
+- Giao dịch chưa đồng bộ trống trên iPhone là đúng thiết kế (riêng theo máy và tài khoản); đã ghi rõ trên màn hình.
+
+**Cần duyệt (chưa làm)**
+- Mỗi lần mở app tải lại toàn bộ dữ liệu, gồm ảnh trong tài liệu sản phẩm. Dùng bản lưu trên máy làm mốc để chỉ tải phần đổi sẽ giảm mạnh thời gian và lượt đọc; đổi cơ chế đồng bộ nên cần duyệt.
+- Khi dữ liệu đổi, bản lưu cục bộ vẫn ghi lại cả bộ (kèm ảnh) trên luồng giao diện; tách ảnh khỏi bản lưu là đổi định dạng lưu cục bộ.
+
+**P2 — còn lại, chưa sửa**
+- Với 400 hàng và CPU chậm 4 lần, gõ tìm kiếm trễ 0,2–0,4 s mỗi ký tự; chuyển trang còn lần đứng 0,6–1,2 s.
+
+**P3 — chỉ ghi nhận**
+- Công nợ mỗi khách quét lại toàn bộ đơn (số khách × số đơn); chưa đáng kể ở quy mô hiện tại.
+
+**Chưa xác minh trên máy thật**
+- Lỗi vuốt khi bàn phím mở bị trễ 1–2 giây: không tái hiện được trên máy tính; đã bỏ hai nguồn tốn CPU/giải mã nêu trên, cần thử lại trên iPhone.
+- Bàn phím iOS, gõ Telex/VNI, vòng đời PWA ở nền, Android, xoay màn hình.
+
+**Kiểm tra:** `flutter analyze` sạch; 800/800 ca Flutter đạt. Edge + Emulator: đăng nhập tự đồng bộ, Firestore treo thì báo "Kết nối chậm" sau 15 s và tự phục hồi không tải lại, ô tìm kiếm giữ chữ và con trỏ khi màn hình co.
+
 ## Cập nhật phiên bản Web/PWA — 07/12/2026 (đang chạy 1.0.22+23)
 
 - Đang chạy **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật. Đã push `n5a/money-entry` và `main` ngày 07/12 theo yêu cầu, sau analyze và 787 ca Flutter đạt; mọi mã đang chạy, kể cả phần Codex, đã nằm trong Git. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).

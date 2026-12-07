@@ -20,7 +20,15 @@ class FirestoreRepository implements TransactionalShopRepository {
   /// Rows downloaded by this repository, excluding metadata and empty queries.
   /// Diagnostic count, not a Firestore billing estimate.
   int rowDocumentsRead = 0;
-  FirestoreRepository(this.firestore, {this.storeId = 'bay-hai'});
+  FirestoreRepository(this.firestore, {this.storeId = 'bay-hai'})
+    : reconnect = FirestoreReconnector(firestore);
+
+  final FirestoreReconnector reconnect;
+  static const _metaTimeout = Duration(seconds: 10);
+  int _fullDownloads = 0;
+
+  /// Reopening the connection now would throw away a long download.
+  bool get downloadingEverything => _fullDownloads > 0;
   static const collections = [
     'products',
     'orders',
@@ -84,11 +92,19 @@ class FirestoreRepository implements TransactionalShopRepository {
   );
 
   Future<({ShopData data, int revision, String? generation, int adminEpoch})>
-  _read({Duration timeout = const Duration(seconds: 12)}) async {
+  _read({
+    Duration timeout = const Duration(seconds: 12),
+    // Allowed for downloading every document, which takes long on a slow line.
+    Duration? fullTimeout,
+  }) async {
     // Queries are outside the transaction; the double-read detects intervening
     // commits. The transaction below compares the same revision before writes.
     for (var retry = 0; retry < 5; retry++) {
-      final before = await _serverMeta(timeout: timeout);
+      // One small document: waiting longer means the connection is stuck,
+      // and the caller can reopen it sooner.
+      final before = await _serverMeta(
+        timeout: timeout < _metaTimeout ? timeout : _metaTimeout,
+      );
       final revision = (before.data()?['revision'] as int?) ?? 0;
       final generation = before.data()?['generation'] as String?;
       final adminEpoch = parseAdminEpoch(before.data()?['adminEpoch']);
@@ -111,18 +127,26 @@ class FirestoreRepository implements TransactionalShopRepository {
           adminEpoch: adminEpoch,
         );
       }
-      final snapshots = await Future.wait(
-        collections.map((name) {
-          final query = incremental
-              ? rows(name).where('revision', isGreaterThan: checkpoint.revision)
-              : rows(name);
-          return readServerSnapshot(
-            query.get(const GetOptions(source: Source.server)),
-            (s) => s.metadata,
-            timeout: timeout,
-          );
-        }),
-      );
+      if (!incremental) _fullDownloads++;
+      final List<QuerySnapshot<Json>> snapshots;
+      try {
+        snapshots = await Future.wait(
+          collections.map((name) {
+            final query = incremental
+                ? rows(
+                    name,
+                  ).where('revision', isGreaterThan: checkpoint.revision)
+                : rows(name);
+            return readServerSnapshot(
+              query.get(const GetOptions(source: Source.server)),
+              (s) => s.metadata,
+              timeout: incremental ? timeout : fullTimeout ?? timeout,
+            );
+          }),
+        );
+      } finally {
+        if (!incremental) _fullDownloads--;
+      }
       rowDocumentsRead += snapshots.fold(
         0,
         (totalRows, snapshot) => totalRows + snapshot.docs.length,
@@ -192,8 +216,9 @@ class FirestoreRepository implements TransactionalShopRepository {
 
   Future<({ShopData data, int revision})> loadConfirmed({
     Duration timeout = const Duration(seconds: 12),
+    Duration? fullTimeout,
   }) async {
-    final result = await _read(timeout: timeout);
+    final result = await _read(timeout: timeout, fullTimeout: fullTimeout);
     return (data: result.data, revision: result.revision);
   }
 
@@ -464,10 +489,62 @@ class TransactionAttempt {
   }
 }
 
+/// Store transactions still running on this device.
+int _transactionsRunning = 0;
+
 Future<void> runGuardedTransaction(
   FirebaseFirestore firestore,
   TransactionAttempt attempt,
   Future<void> Function(Transaction tx) handler,
-) => attempt.guard(
-  () => firestore.runTransaction((tx) => attempt.run(() => handler(tx))),
-);
+) async {
+  _transactionsRunning++;
+  try {
+    await attempt.guard(
+      () => firestore.runTransaction((tx) => attempt.run(() => handler(tx))),
+    );
+  } finally {
+    _transactionsRunning--;
+  }
+}
+
+/// Reopens the Firestore connection, as reloading the app would. A browser can
+/// drop it while the app is in the background without Firestore noticing, and
+/// every server read then waits until it times out. Only reads are affected:
+/// it is skipped while a store transaction runs, and at most once in [every].
+class FirestoreReconnector {
+  FirestoreReconnector(
+    this.firestore, {
+    this.every = const Duration(seconds: 20),
+    this.limit = const Duration(seconds: 3),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  final FirebaseFirestore firestore;
+  final Duration every;
+  final Duration limit;
+  final DateTime Function() _now;
+  DateTime? _last;
+  Future<bool>? _running;
+
+  static bool get writing => _transactionsRunning > 0;
+
+  Future<bool> call() => _running ??= _reconnect().whenComplete(() {
+    _running = null;
+  });
+
+  Future<bool> _reconnect() async {
+    final last = _last;
+    if (writing || (last != null && _now().difference(last) < every)) {
+      return false;
+    }
+    _last = _now();
+    // Callers wait on this, so neither step may hang. The SDK runs them in
+    // order: a late "off" is still followed by "on".
+    try {
+      await firestore.disableNetwork().timeout(limit);
+    } finally {
+      await firestore.enableNetwork().timeout(limit);
+    }
+    return true;
+  }
+}

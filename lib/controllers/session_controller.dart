@@ -91,6 +91,8 @@ class SessionController extends GetxController with WidgetsBindingObserver {
   VoidCallback? _stopBrowserEvents;
   Future<void>? _verification;
   int? _verificationGeneration;
+  DateTime? _verificationStartedAt;
+  DateTime? _awaySince;
 
   bool loading = true;
   bool mustChangePassword = false;
@@ -294,9 +296,24 @@ class SessionController extends GetxController with WidgetsBindingObserver {
       return _verification!;
     }
     _verificationGeneration = generation;
+    _verificationStartedAt = DateTime.now();
     return _verification = _verifyAndRefresh(user, generation).whenComplete(() {
       if (_verificationGeneration == generation) _verification = null;
     });
+  }
+
+  /// The sync button: checks access in the background and answers for the
+  /// store data within a few seconds. Joins checks already running.
+  Future<String> syncNow() async {
+    final started = _verificationStartedAt;
+    if (_verification != null &&
+        started != null &&
+        DateTime.now().difference(started) > const Duration(seconds: 12)) {
+      // A check waiting this long is stuck on a dropped connection.
+      shop.reopenConnection();
+    }
+    unawaited(refreshFromServer());
+    return shop.syncNow();
   }
 
   Future<void> _confirmReadToken(String uid, bool force) async {
@@ -328,6 +345,9 @@ class SessionController extends GetxController with WidgetsBindingObserver {
         step: 'Kiểm tra quyền cửa hàng',
         isCurrent: current,
         onFailure: StoreConnectionLog.add,
+        // One small document: longer means the connection is stuck.
+        firstTimeout: const Duration(seconds: 10),
+        reconnect: shop.reconnectServer,
       );
       if (!current()) return;
       if (epoch == _profileEpoch) {
@@ -335,7 +355,12 @@ class SessionController extends GetxController with WidgetsBindingObserver {
       }
       if (!current()) return;
       _watchProfile(user, generation);
-      if (canStartSync) await shop.refreshFromServer();
+      // A store check that has just succeeded is not repeated.
+      if (canStartSync) {
+        await shop.refreshFromServer(
+          unlessConfirmedWithin: const Duration(seconds: 10),
+        );
+      }
     } on StoreReadFailure catch (failure) {
       if (!current() || epoch != _profileEpoch) return;
       final denied = StoreReadFailure.accessDenied(failure.code);
@@ -379,7 +404,23 @@ class SessionController extends GetxController with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(refreshFromServer());
+      final away = _awaySince;
+      _awaySince = null;
+      // iPhone closes the connection of an app left in the background, and
+      // Firestore may not notice: reopen it rather than wait on it.
+      final reopen = away != null &&
+          DateTime.now().difference(away) > const Duration(seconds: 30);
+      unawaited(() async {
+        if (reopen) {
+          await shop
+              .reconnectServer(afterAbsence: true)
+              .catchError((Object _) => false);
+        }
+        await refreshFromServer();
+      }());
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _awaySince ??= DateTime.now();
     }
   }
 

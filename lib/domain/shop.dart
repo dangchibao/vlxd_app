@@ -251,7 +251,18 @@ class ShopData {
       businessEntries: j['businessEntries'] == null ? [] : rows('businessEntries'),
     );
   }
-  ShopData copy() => ShopData.fromJson(jsonDecode(jsonEncode(toJson())));
+  /// Same result as a JSON round trip, without writing every product photo out
+  /// and reading it back (seconds on a phone, on every server check).
+  ShopData copy() => ShopData.fromJson(_copyOf(toJson()) as Json);
+  static Object? _copyOf(Object? value) => switch (value) {
+    String() || num() || bool() || null => value,
+    List() => <dynamic>[for (final item in value) _copyOf(item)],
+    Map() => <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key as String: _copyOf(entry.value),
+    },
+    _ => jsonDecode(jsonEncode(value)),
+  };
   Product product(String id) => products.firstWhere((p) => p.id == id);
   void log(
     Actor actor,
