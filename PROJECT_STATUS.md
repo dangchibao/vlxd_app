@@ -2,16 +2,21 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
-## Cập nhật phiên bản Web/PWA — 07/12/2026 (mã local, CHƯA deploy)
+## Cập nhật phiên bản Web/PWA — 07/12/2026 (đã phát hành 1.0.21+22)
+
+- Người dùng duyệt deploy Web ngày 07/12. Đã phát hành **1.0.21+22** lên https://vlxd-bay-hai.web.app lúc 17:05, chỉ Hosting, build `-DisableAutoSync`, mã bản `BFCF8520A0D3370E02580A10`. Mã app so với bản 1.0.20+21 chỉ thêm phần cập nhật phiên bản. Không đụng Rules, Windows, Super Admin; không đăng nhập hoặc ghi dữ liệu thật; chưa push.
+- Sau deploy: 43/43 tệp công khai khớp bản build; 14 đường dẫn mẫu đều `Cache-Control: no-cache`, wasm đúng `application/wasm`. Edge ẩn giữ sẵn PWA 1.0.20 đã lên 1.0.21, giữ localStorage, kiểm tra cập nhật báo mới nhất, mở offline được, cache cũ tự dọn, không lỗi trang.
+- Quay lui: gói `.qa/release-1.0.20/public` (39/39 tệp khớp bản đang chạy trước deploy), chạy `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.20/firebase.json`. Worker 1.0.20 không `skipWaiting`, nên sau quay lui máy chỉ đổi khi đóng hết tab/PWA.
+- Tồn đọng (P2): mỗi bản mới tải lại toàn bộ khoảng 38 MB (chưa nén) dù lần này chỉ 6,5 MB thay đổi. Mạng chậm thì F5 chờ tối đa khoảng 20 giây rồi mở bản cũ, tải xong mới hiện "Có phiên bản mới". Hướng sửa: `offline-sw.js` chép tệp trùng SHA-256 từ cache cũ, chỉ tải tệp đổi.
 
 - Nguyên nhân F5 vẫn thấy bản cũ: `web/offline-sw.js` trả `index.html` và tệp ứng dụng từ cache trước, không `skipWaiting`, nên bản mới chờ đến khi đóng hết tab/PWA; Ctrl+F5 bỏ qua Service Worker nên mới thấy. Ngoài ra chỉ kiểm tra khi load/focus, và `main.dart.js`, wasm, asset, đường dẫn sâu được Hosting cho cache 1 giờ.
 - Sửa: Service Worker tải đủ bản mới, đối chiếu SHA-256 rồi mới nhận quyền; trang đang mở giữ đúng tệp bản cũ; cache cũ chỉ xóa khi không còn trang dùng. `web/app-update.js` kiểm tra khi mở, F5, quay lại từ nền, có mạng lại và mỗi 30 phút; chỉ tự tải lại trước khi app khởi động (một lần cho mỗi bản). Khi app đang chạy chỉ hiện "Có phiên bản mới" (**Cập nhật ngay** / **Để sau**); không cập nhật khi đang lưu giao dịch, đang mở hộp thoại thì phải bấm lần hai. Cài đặt có phiên bản hiện tại và **Kiểm tra cập nhật**. Không đụng IndexedDB, localStorage, đăng nhập, Outbox.
 - Phiên bản tự động: `tools/build-web-offline.ps1` sinh `build.json` và hash từng tệp; mã bản đổi khi bất kỳ tệp hay Service Worker đổi. `firebase.json` đặt `Cache-Control: no-cache` cho mọi tệp.
 - Super Admin không bị lỗi F5 (chỉ dùng mạng, `no-store`); thêm thông báo khi tab/PWA để mở lâu trong `super_admin/integration/public/pwa.js`. Khóa phát hành giữ nguyên.
 - Đã kiểm tra: `node --test tools/pwa-worker.test.mjs tools/pwa-update.test.mjs` (15), `super_admin/online/pwa.test.mjs` (3), `flutter test test/app_update_test.dart test/widget_test.dart test/ui_layout_test.dart test/finance_settings_test.dart`, analyze. Edge ẩn với app mẫu: nâng từ worker cũ, F5, kiểm tra khi đang mở, offline, giữ localStorage/IndexedDB. Bản build thật cấu hình Emulator hiện đúng thông báo. Chưa chạy toàn bộ suite, chưa thử PWA cài trên điện thoại.
-- Máy đang dùng 1.0.20+21 trở về trước: lần F5/mở đầu tiên sau deploy vẫn là bản cũ (worker cũ phục vụ, đồng thời tải bản mới), lần F5 hoặc đóng-mở thứ hai là bản mới. Từ bản này trở đi một lần F5 là đủ.
-- Khi được duyệt deploy: build `tools/build-web-offline.ps1 -DisableAutoSync`, chỉ deploy Hosting với `firebase.json` mới (nếu dùng gói `.qa/release-*` phải chép phần `headers` mới); nâng số phiên bản trong `pubspec.yaml`; sau deploy kiểm tra `main.dart.js` trả `Cache-Control: no-cache` (Hosting Emulator trên Windows không áp header nên chưa kiểm tra được ở local). Super Admin cần duyệt và dựng gói riêng.
-- Commit của đợt này chỉ gồm phần cập nhật phiên bản. Mã 1.0.20+21 của Codex (12 file) vẫn chưa commit.
+- Máy đang dùng 1.0.20+21 trở về trước: lần mở đầu tiên sau deploy vẫn là bản cũ (worker cũ phục vụ, đồng thời tải bản mới); F5 hoặc đóng-mở sau khi tải xong mới là bản mới. Thử trên localhost là lần thứ hai; trên trang thật lần thứ hai còn đang tải, lần thứ ba mới đổi.
+- Super Admin chưa phát hành phần thông báo này; cần duyệt và dựng gói riêng.
+- Commit của đợt này chỉ gồm phần cập nhật phiên bản và số phiên bản. Mã gửi phiếu nhập của Codex (bản 1.0.20+21, 11 file) vẫn chưa commit.
 
 ## Super Admin sửa REST 502 và lưu trữ lịch sử — 07/12/2026
 
