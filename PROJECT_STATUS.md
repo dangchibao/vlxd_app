@@ -8,7 +8,7 @@ Cập nhật: **07/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 - Web: **1.0.23+24**, mã bản `03C31DD2093DE8639224539D`, chỉ Hosting, tắt tự gửi Outbox. Trang thật khớp 43/43 tệp, đều `no-cache`; Edge ẩn giữ 1.0.22 đã lên 1.0.23 (thử bằng hai gói trên localhost), mở mới trang thật ra màn chọn cửa hàng, không lỗi trang.
 - Windows: đã cài 1.0.23 trên máy này (trước đó 1.0.20), tắt tự gửi Outbox. 23/23 tệp cài khớp build, mở được rồi đóng, 8/8 tệp dữ liệu cục bộ giữ nguyên SHA-256 (chưa chọn cửa hàng). Bộ cài `release/installers/VLXD_App_Setup_1.0.23.exe`, chưa ký, SHA-256 `B33D524CA9EDAE243A044070C22DAE50100F27564AEDC3C128FB8A86D7DF9F20`. Bản sao dữ liệu `D:/VLXD_Backups/windows-before-1.0.23-20261207-192431`.
 - Quay lui Web: `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.22/firebase.json`. Quay lui Windows: bộ cài 1.0.20.
-- Không đụng Rules, schema, Super Admin hay dữ liệu thật. **Chưa push GitHub.**
+- Không đụng Rules, schema, Super Admin hay dữ liệu thật. Đã push lên `main` ngày 07/12 theo yêu cầu.
 
 Phạm vi: 6 lỗi người dùng gặp và rà soát mở rộng. Đo trên Edge + Firebase Emulator `demo-vlxd-tests`, CPU chậm 4 lần; **chưa thử trên iPhone/Android thật**. Không đụng Rules, schema, xác thực, Outbox hay dữ liệu thật.
 
