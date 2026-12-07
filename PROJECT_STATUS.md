@@ -4,6 +4,8 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Super Admin sửa REST 502 và lưu trữ lịch sử — 07/12/2026
 
+- Đã phát hành Super Admin production `c039d732-83b5-40b3-8e66-0fbc43269927` từ `6173fef` theo yêu cầu. Bản quay lui `be9f8508-fb33-4f4e-a822-a315db724296`. Đối chiếu 16/16 tệp và cấu hình quản trị. Phiên Edge đã xác thực mở đủ bốn trang ở cả hai cửa hàng. Kiểm tra dữ liệu báo Bảy Hải chưa có dữ liệu nghiệp vụ, Hai Sóc có 5 mục đồng bộ cần đối chiếu. Lịch sử sao chép chưa có bản ghi. Lịch sử nghiệp vụ đọc được ở cả hai cửa hàng, chưa đặt mốc làm mới. Không chạy thao tác ghi dữ liệu hoặc thử hoàn tác/khôi phục trên production.
+
 - Runtime Cloudflare local tái hiện `Illegal invocation` khi lớp REST đặc quyền gọi `this.#fetcher(...)`; phiên bản Pages đang chạy chứa cách gọi này. API danh mục dùng lời gọi `fetcher(...)` độc lập. Bản sửa gọi đúng ngữ cảnh, phân biệt lỗi mạng/hết thời gian/quyền/lỗi Firestore và thử lại tối đa một lần cho lượt đọc an toàn. Ba danh sách quản trị hỗ trợ tải thêm, chi tiết sao chép chỉ tải khi mở.
 - Lịch sử nghiệp vụ có mốc lưu trữ một lần cho hai cửa hàng. Chỉ ghi mốc chung trong bộ điều khiển khi quản trị viên xác nhận thao tác. Chứng từ audit, lịch sử quản trị, bản hoàn tác và bản sao lưu giữ tại chỗ. Kiểm tra chỉ đọc 43 bản audit Bảy Hải và 294 bản Hai Sóc đều có revision hợp lệ trong phạm vi kho.
 - 17 test API/Cloudflare và 3 test Firebase Emulator đạt, gồm cửa hàng trống/có dữ liệu, phân trang, lưu trữ rồi hoàn tác và chuyển kho hai chiều. Edge chạy bốn trang và luồng lịch sử với API mẫu, Cloudflare bundle local dựng thành công. Chưa deploy, chưa đặt mốc lịch sử trên dữ liệu thật.
