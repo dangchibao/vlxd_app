@@ -51,27 +51,53 @@ async function saveState(state) {
 const openClients = () =>
   self.clients.matchAll({ includeUncontrolled: true, type: 'all' });
 
+async function sha256(response) {
+  const digest = await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer());
+  return [...new Uint8Array(digest)]
+    .map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+// An unchanged file is copied from an earlier release instead of downloaded,
+// and only when its content matches this release.
+async function reuse(cache, earlier, url) {
+  const expected = hashes.get(url);
+  // A Firebase module address carries its version, so it never changes.
+  if (!expected && !firebaseModules.includes(url)) return false;
+  for (const old of earlier) {
+    const stored = await old.match(url, { ignoreVary: true });
+    if (!stored || (expected && await sha256(stored) !== expected)) continue;
+    await cache.put(url, stored);
+    return true;
+  }
+  return false;
+}
+
 async function download(cache, url) {
   const request = new Request(url, { cache: 'reload', credentials: 'omit' });
   const response = await fetch(request);
   if (!response.ok) throw Error('Không tải được ' + url);
   const expected = hashes.get(url);
-  if (expected) {
-    // A deployment in the middle of the download must not mix two releases.
-    const digest = await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer());
-    const actual = [...new Uint8Array(digest)]
-      .map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
-    if (actual !== expected) throw Error('Tệp không khớp bản phát hành: ' + url);
+  // A deployment in the middle of the download must not mix two releases.
+  if (expected && await sha256(response) !== expected) {
+    throw Error('Tệp không khớp bản phát hành: ' + url);
   }
   await cache.put(url, response);
 }
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const existed = (await caches.keys()).includes(cacheName);
+    const names = await caches.keys();
+    const existed = names.includes(cacheName);
     const cache = await caches.open(cacheName);
     try {
-      await Promise.all([...staticFiles].map(url => download(cache, url)));
+      // Newest first.
+      const earlier = await Promise.all(names
+        .filter(name => name.startsWith(cachePrefix) && name !== cacheName)
+        .reverse().map(name => caches.open(name)));
+      await Promise.all([...staticFiles].map(async url => {
+        // A copy that cannot be read is simply downloaded.
+        if (!await reuse(cache, earlier, url).catch(() => false)) await download(cache, url);
+      }));
     } catch (error) {
       if (!existed) await caches.delete(cacheName);
       throw error;

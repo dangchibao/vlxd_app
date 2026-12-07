@@ -15,7 +15,7 @@ const release = version => Object.fromEntries(files.map(f => [f, `${f}@${version
 function browser() {
   const storage = new Map();
   const pages = new Set();
-  const server = {files: {}, offline: false};
+  const server = {files: {}, offline: false, fetched: []};
   const caches = {
     keys: async () => [...storage.keys()],
     delete: async name => storage.delete(name),
@@ -30,12 +30,14 @@ function browser() {
   };
   const fetch = async request => {
     if (server.offline) throw Error('offline');
-    const body = server.files[request.url.slice(origin.length)];
+    const path = request.url.startsWith(origin) ? request.url.slice(origin.length) : request.url;
+    server.fetched.push(path);
+    const body = path.startsWith('https:') ? 'firebase module' : server.files[path];
     return new Response(body ?? '', {status: body === undefined ? 404 : 200});
   };
 
   /** A service worker process for one release. */
-  function worker(version, published = release(version)) {
+  function worker(version, published = release(version), {demoOnly = true} = {}) {
     const events = new Map();
     let skipped = 0;
     const self = {
@@ -44,7 +46,7 @@ function browser() {
         version,
         files,
         hashes: Object.fromEntries(files.map(f => [f, sha(published[f])])),
-        demoOnly: true,
+        demoOnly,
       },
       addEventListener: (name, listener) => events.set(name, listener),
       clients: {claim: async () => {}, matchAll: async () => [...pages].map(id => ({id}))},
@@ -93,6 +95,40 @@ test('takes over only after the whole release is stored', async () => {
   await v1.install();
   assert.equal(v1.skipped(), 1);
   assert.equal(b.storage.get(cacheOf('1')).size, 2);
+});
+
+test('an update downloads only the files that changed', async () => {
+  const b = browser();
+  await b.worker('1').deploy();
+  b.server.fetched = [];
+  const published = {...release('1'), 'main.dart.js': 'main.dart.js@2'};
+  const v2 = await b.worker('2', published).deploy();
+
+  assert.deepEqual(b.server.fetched, ['main.dart.js']);
+  assert.equal(await v2.text('main.dart.js'), 'main.dart.js@2');
+  assert.equal(await v2.text('index.html'), 'index.html@1');
+});
+
+test('a stored copy that does not match is downloaded again', async () => {
+  const b = browser();
+  await b.worker('1').deploy();
+  b.storage.get(cacheOf('1')).set(origin + 'index.html', 'damaged');
+  b.server.fetched = [];
+  const v2 = await b.worker('2', release('1')).deploy();
+
+  assert.deepEqual(b.server.fetched, ['index.html']);
+  assert.equal(await v2.text('index.html'), 'index.html@1');
+});
+
+test('Firebase modules are not downloaded again', async () => {
+  const b = browser();
+  await b.worker('1', release('1'), {demoOnly: false}).deploy();
+  assert.equal(b.server.fetched.filter(p => p.startsWith('https:')).length, 3);
+  b.server.fetched = [];
+  await b.worker('2', release('2'), {demoOnly: false}).deploy();
+
+  assert.deepEqual(b.server.fetched.sort(), ['index.html', 'main.dart.js']);
+  assert.equal(b.storage.get(cacheOf('2')).size, 5);
 });
 
 test('a deployment during the download keeps the old release intact', async () => {
