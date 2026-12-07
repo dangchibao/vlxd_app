@@ -23,6 +23,20 @@ Lịch sử đợt đầu (1.0.21+22):
 - Super Admin chưa phát hành phần thông báo này; cần duyệt và dựng gói riêng.
 - Commit của đợt này chỉ gồm phần cập nhật phiên bản và số phiên bản. Mã gửi phiếu nhập của Codex (bản 1.0.20+21, 11 file) vẫn chưa commit.
 
+## Gửi phiếu nhập kho khi có mạng — 07/12/2026
+
+- Phiếu nhập tồn trước đây luôn xếp vào Outbox. Bản Web/PWA 1.0.19+20 tắt tự gửi hàng đợi, nên các phiếu này chờ gửi thủ công ngay cả khi có mạng.
+- Mã local gửi ngay phiếu mới theo luồng giao dịch Firestore có sẵn, cập nhật tồn theo phản hồi máy chủ. Phiếu chắc chắn chưa gửi do kết nối nằm lại trên máy. Phiếu chưa rõ kết quả giữ nguyên mã và phải đối chiếu trên máy chủ trước khi gửi lại. Phiếu mua có thanh toán hoặc công nợ vẫn giữ chốt đối chiếu giao dịch cũ. Màn hình mang tên **Giao dịch chưa đồng bộ**.
+- 227 ca Flutter và 6 ca Firestore Emulator đạt. Đã kiểm tra nhập tồn có và không có NCC, trả đủ, trả một phần, ghi nợ, mất phản hồi và từ chối ghi trùng cùng mã trong từng cửa hàng. Analyze và kiểm tra diff đạt.
+- Đã phát hành Web/PWA **1.0.20+21** lên Hosting chính thức cho hai cửa hàng theo duyệt ngày 07/12. Phiên bản Hosting `77119525a4ed3847`, cache `6EF1F3D675C877E90CD3F18B`. Kiểm tra tệp công khai khớp 41/41 và URL gốc khớp index, header cập nhật đúng, 3 ca Service Worker đạt. Bản quay lui `b2e09fc318ba5ca6`, gói `.qa/release-1.0.19/public`.
+- Chỉ deploy Hosting với `-DisableAutoSync`. Không đăng nhập, ghi dữ liệu thật hoặc gửi các phiếu đang chờ. Chưa kiểm tra PWA đã cài trên thiết bị thật.
+- Đã cài Windows **1.0.20+21** trên máy này ngày 07/12, tắt tự gửi Outbox. 23/23 tệp cài đặt khớp bản build và 8/8 tệp dữ liệu cục bộ giữ nguyên SHA-256 sau lần mở kiểm tra, trước khi chọn cửa hàng. Bộ cài `release/installers/VLXD_App_Setup_1.0.20.exe`, SHA-256 `EA20FA15FA12BB5A101B3FD14962B16EDC7466EF50575F25CB2E6D0B2608FEA6`. Bản sao cục bộ `D:/VLXD_Backups/windows-before-1.0.20-20261207-162756`. Bản quay lui là bộ cài 1.0.19.
+
+## Nhập tồn kiểm kê Bảy Hải — 07/12/2026
+
+- Đã nhập gói người dùng duyệt qua Super Admin, chỉ Bảy Hải. Bản xem trước có 50 bản ghi mới và không sửa/xóa bản ghi cũ. Đọc lại Firestore revision 119, khớp 14 mặt hàng, 8 NCC, 4 nhóm, 14 lô, 15 ảnh và tổng giá vốn 35.241.500 đ. Không có hóa đơn bán, công nợ NCC hay chi quỹ phát sinh từ lần nhập.
+- Bản sao trước nhập ở `D:/VLXD_Backups/vlxd-before-bay-hai-import-20261207/bay-hai.json`, revision 118. Kiểm tra nội dung tại `.qa/bay-hai-import-20261207`. Hai Sóc ngoài phạm vi thao tác.
+
 ## Super Admin sửa REST 502 và lưu trữ lịch sử — 07/12/2026
 
 - Đã phát hành Super Admin production `c039d732-83b5-40b3-8e66-0fbc43269927` từ `6173fef` theo yêu cầu. Bản quay lui `be9f8508-fb33-4f4e-a822-a315db724296`. Đối chiếu 16/16 tệp và cấu hình quản trị. Phiên Edge đã xác thực mở đủ bốn trang ở cả hai cửa hàng. Kiểm tra dữ liệu báo Bảy Hải chưa có dữ liệu nghiệp vụ, Hai Sóc có 5 mục đồng bộ cần đối chiếu. Lịch sử sao chép chưa có bản ghi. Lịch sử nghiệp vụ đọc được ở cả hai cửa hàng, chưa đặt mốc làm mới. Không chạy thao tác ghi dữ liệu hoặc thử hoàn tác/khôi phục trên production.

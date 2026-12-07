@@ -159,6 +159,7 @@ String _isoDaysAgo(int days) => DateTime.parse(
 OfflineBookOperation _receipt(
   ShopData d, {
   String id = 'phieu-1',
+  String type = OfflineBookOperation.paidReceipt,
   int paid = 30000,
   String method = 'cash',
   String? paidDate,
@@ -168,7 +169,7 @@ OfflineBookOperation _receipt(
   final p = d.product(_product);
   return OfflineBookOperation(
     adminEpoch: d.adminEpoch,
-    type: OfflineBookOperation.paidReceipt,
+    type: type,
     id: id,
     actorId: actorId,
     target: _product,
@@ -177,7 +178,7 @@ OfflineBookOperation _receipt(
     ratio: p.ratio,
     unit: p.unit,
     secondaryUnit: p.hasPackConversion ? p.secondaryUnit : '',
-    supplierId: _supplier,
+    supplierId: type == OfflineBookOperation.receipt ? null : _supplier,
     date: date ?? DateTime.now(),
     paid: paid,
     paymentMethod: method,
@@ -500,6 +501,89 @@ void main() {
   });
 
   group('Ghi trước khi gửi', () {
+    for (final type in [
+      OfflineBookOperation.receipt,
+      OfflineBookOperation.linkedReceipt,
+    ]) {
+      test('Nhập tồn $type gửi ngay, không gửi phiếu có sẵn', () async {
+        final shop = open(actor: _sales);
+        final old = _receipt(shop.data, id: 'phieu-cu', type: type);
+        await shop.queueBookOperation(old);
+        final command = _receipt(shop.data, type: type);
+        final before = _books(shop.data);
+        final hold = server.hold = Completer<void>();
+        final sending = shop.submitStockReceipt(command);
+        await server.reached.future;
+        expect(_books(shop.data), before);
+        hold.complete();
+
+        expect(await sending, isTrue);
+        expect(_books(shop.data).stock, before.stock + command.amount);
+        expect(_books(shop.data).lots, before.lots + 1);
+        expect(_books(shop.data).bills, before.bills);
+        expect(_books(shop.data).pays, before.pays);
+        expect(server.calls, 1);
+        expect(await outbox.getById(command.id), isNull);
+        expect((await outbox.getById(old.id))?.status, 'pending');
+
+        await shop.submitStockReceipt(command);
+        expect(_books(shop.data).stock, before.stock + command.amount);
+        expect(_books(shop.data).lots, before.lots + 1);
+      });
+
+      test('Nhập tồn $type mất phản hồi, đối chiếu trước khi gửi lại', () async {
+        final command = _receipt(c.data, type: type);
+        final before = _books(c.data);
+        server.net = ReceiptNet.appliedNoReply;
+        await expectLater(c.submitStockReceipt(command),
+            throwsA(isA<ReceiptUnverified>()));
+        expect(_books(c.data), before);
+        expect((await outbox.getById(command.id))?.status, 'failed');
+
+        server.net = ReceiptNet.ok;
+        expect(await manual().send(command.id), contains('Không gửi thêm'));
+        expect(server.calls, 1);
+        expect(_books(server.state).stock, before.stock + command.amount);
+        expect(_books(server.state).lots, before.lots + 1);
+      });
+
+      test('Nhập tồn $type mất mạng, giữ nguyên phiếu chờ gửi', () async {
+        c.showingOfflineSnapshot = true;
+        c.syncError = 'Đang kết nối lại';
+        final command = _receipt(c.data, type: type);
+        final before = _books(c.data);
+        server.net = ReceiptNet.notSent;
+        expect(await c.submitStockReceipt(command), isFalse);
+        expect(_books(c.data), before);
+        expect((await outbox.getById(command.id))?.status, 'pending');
+
+        server.net = ReceiptNet.ok;
+        expect(await manual().send(command.id), contains('đã xác nhận'));
+        expect(_books(server.state).stock, before.stock + command.amount);
+        expect(_books(server.state).lots, before.lots + 1);
+      });
+    }
+
+    for (final (paid, method) in [(0, 'cash'), (30000, 'cash'), (144000, 'bank')]) {
+      test('Mua mới trả $paid ($method) cập nhật kho, nợ và quỹ khi xác nhận', () async {
+        final command = _receipt(c.data, paid: paid, method: method);
+        final before = _books(c.data);
+        final beforeOutgoing = BusinessLedger.fund(c.data, method).outgoing;
+        expect(await c.submitPaidReceipt(command), isTrue);
+
+        final bill = BusinessLedger.of(c.data, 'supplierBill').single;
+        expect(BusinessLedger.supplierDue(c.data, bill), 144000 - paid);
+        expect(_books(c.data).paid, before.paid + paid);
+        expect(_books(c.data).pays, before.pays + (paid > 0 ? 1 : 0));
+        expect(BusinessLedger.fund(c.data, method).outgoing, beforeOutgoing + paid);
+        if (paid > 0) {
+          expect(BusinessLedger.of(c.data, 'supplierPay').single['method'], method);
+        }
+        expect(_books(c.data).stock, before.stock + command.amount);
+        expect(_books(c.data).lots, before.lots + 1);
+        expect(await outbox.getById(command.id), isNull);
+      });
+    }
     test('Bản ghi bền có đủ nội dung trong lúc gửi; thành công thì bỏ', () async {
       final command = _receipt(c.data);
       PendingOperation? during;
@@ -529,19 +613,27 @@ void main() {
       expect(_books(server.state), before);
     });
 
-    test('Chắc chắn chưa gửi: bỏ bản ghi, nhập lại được', () async {
+    test('Chắc chắn chưa gửi: giữ phiếu mua và gửi đúng một lần khi có mạng', () async {
       final command = _receipt(c.data);
+      final before = _books(c.data);
       server.net = ReceiptNet.notSent;
 
-      await expectLater(
-        c.submitPaidReceipt(command),
-        throwsA(isA<FirebaseException>()),
-      );
-      expect(await outbox.getById(command.id), isNull);
+      expect(await c.submitPaidReceipt(command), isFalse);
+      final queued = (await outbox.getById(command.id))!;
+      expect(queued.status, 'pending');
+      expect(queued.attempts, 0);
+      expect(queued.payloadJson, command.encode());
+      expect(_books(server.state), before);
+      expect(_books(c.data), before);
 
       server.net = ReceiptNet.ok;
-      await c.submitPaidReceipt(command);
+      expect(await manual().send(command.id), contains('đã xác nhận'));
+      await expectLater(manual().send(command.id), throwsStateError);
       expect(_books(server.state).bills, 1);
+      expect(_books(server.state).stock, before.stock + command.amount);
+      expect(_books(server.state).lots, before.lots + 1);
+      expect(_books(server.state).pays, 1);
+      expect(_books(server.state).paid, command.paid);
     });
 
     test('Dữ liệu máy chủ đã đổi: lỗi chắc chắn, không giữ bản ghi', () async {

@@ -53,7 +53,7 @@ class SalesPage extends StatelessWidget {
                                   if (!restored) {
                                     throw StateError(
                                       'Không có giỏ nháp phù hợp để khôi phục. '
-                                      'Đơn đã gửi hoặc đã lưu nằm trong Trạng thái đồng bộ.',
+                                      'Đơn đã gửi hoặc đã lưu nằm trong Giao dịch chưa đồng bộ.',
                                     );
                                   }
                                 }),
@@ -81,7 +81,7 @@ class SalesPage extends StatelessWidget {
                           key: const ValueKey('open-offline-orders'),
                           onPressed: () => _openUiWorkspace(context, const OfflineOrdersPage()),
                           icon: const Icon(Icons.cloud_off_outlined),
-                          label: const Text('Trạng thái đồng bộ'),
+                          label: const Text('Giao dịch chưa đồng bộ'),
                         ),
                       OutlinedButton.icon(
                         onPressed: () => _openUiWorkspace(context, const OrdersPage()),
@@ -1471,7 +1471,7 @@ class _CartPanelState extends State<CartPanel> {
               'syncing' => 'Đơn đang đồng bộ. Không chốt lại.',
               'failed' =>
                 'Chưa xác minh được đơn này trên Firebase, có thể đã lưu. '
-                    'Không bán lại đơn này; kiểm tra trong Trạng thái đồng bộ.',
+                    'Không bán lại đơn này; kiểm tra trong Giao dịch chưa đồng bộ.',
               'synced' =>
                 'Đơn đã được đồng bộ. '
                     'Không chốt lại mã giao dịch này.',
@@ -1656,7 +1656,7 @@ class _CartPanelState extends State<CartPanel> {
                             context,
                             'Tạo đơn mới?',
                             'Đơn trước đã lưu trên máy và vẫn nằm '
-                                'trong danh sách Trạng thái đồng bộ. '
+                                'trong danh sách Giao dịch chưa đồng bộ. '
                                 'Tạo giỏ mới không có nghĩa là đơn cũ '
                                 'đã được Firebase xác nhận hay đã bị hủy.\n'
                                 'Giỏ hiện tại sẽ được làm trống để bán '
@@ -1685,7 +1685,7 @@ class _CartPanelState extends State<CartPanel> {
                   label: const Text('Tạo đơn mới'),
                 ),
                 const SizedBox(height: 6),
-                hint('Đơn cũ vẫn lưu trên máy trong Trạng thái đồng bộ.'),
+                hint('Đơn cũ vẫn lưu trên máy trong Giao dịch chưa đồng bộ.'),
               ],
               // The warning and the field may be scrolled out of this panel.
               if (message == null &&
@@ -1826,7 +1826,7 @@ class _CartPanelState extends State<CartPanel> {
                                 'Chưa tạo hóa đơn Firebase, chưa trừ tồn kho trên server '
                                 'cho đến khi máy chủ xác nhận. '
                                 // An over-stock sale waits for a person to send it.
-                                '${exceeds ? 'Khi có mạng, mở "Trạng thái đồng bộ" để gửi.' : _offlineSendPromise}\n'
+                                '${exceeds ? 'Khi có mạng, mở "Giao dịch chưa đồng bộ" để gửi.' : _offlineSendPromise}\n'
                                 '${_saleSummary(amounts)}',
                           );
                           if (!accepted || !context.mounted) return;
@@ -3694,4 +3694,4 @@ Future<void> partialReturnDialog(BuildContext context, Json order) async {
 /// Builds without automatic sending must not promise it.
 String get _offlineSendPromise => Get.isRegistered<AutoSyncCoordinator>()
     ? 'Tự động gửi khi có mạng; chỉ cần kiểm tra nếu có xung đột.'
-    : 'Bản này không tự gửi: khi có mạng, mở "Trạng thái đồng bộ" để gửi.';
+    : 'Bản này không tự gửi: khi có mạng, mở "Giao dịch chưa đồng bộ" để gửi.';

@@ -29,6 +29,8 @@ class OutboxRepository {
   /// An online checkout that was sent, or was about to be, without a verified
   /// result.
   static const unverifiedPrefix = 'unverified:';
+  static const _journalError =
+      '$unverifiedPrefix đã gửi trực tuyến, chưa xác nhận kết quả';
 
   /// The server holds different content under this request ID.
   static const conflictPrefix = 'conflict:';
@@ -85,9 +87,7 @@ class OutboxRepository {
             payloadJson: payloadJson,
             status: const Value('failed'),
             attempts: const Value(1),
-            lastError: const Value(
-              '$unverifiedPrefix đã gửi trực tuyến, chưa xác nhận kết quả',
-            ),
+            lastError: const Value(_journalError),
           ),
         );
   });
@@ -126,6 +126,24 @@ class OutboxRepository {
         ))
         .go();
     return await getById(id) == null;
+  }
+
+  /// Used only when the repository can rule out a write. A changed row stays
+  /// untouched because a different tab may already be checking or sending it.
+  Future<bool> deferUnsentReceipt(String id, String payloadJson) async {
+    final updated = await (db.update(db.pendingOperations)..where(
+      (t) =>
+          t.id.equals(id) &
+          t.payloadJson.equals(payloadJson) &
+          t.attempts.equals(1) &
+          t.status.equals('failed') &
+          t.lastError.equals(_journalError),
+    )).write(const PendingOperationsCompanion(
+      status: Value('pending'),
+      attempts: Value(0),
+      lastError: Value(null),
+    ));
+    return updated == 1;
   }
 
   /// A record whose ID a person locked on the server.

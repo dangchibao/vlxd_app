@@ -72,7 +72,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
                         'Khôi phục giỏ nháp' => 'Giỏ nháp',
                         'Quét / nhập mã' => 'Quét mã',
                         'Hóa đơn đã bán' => 'Hóa đơn',
-                        'Trạng thái đồng bộ' => 'Đồng bộ',
+                        'Giao dịch chưa đồng bộ' => 'Đồng bộ',
                         'Báo giá đã lưu' => 'Báo giá',
                         _ => 'Lịch sử',
                       },
@@ -113,7 +113,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
                   if (!await c.restoreLocalDraft()) {
                     throw StateError(
                       'Không có giỏ nháp phù hợp để khôi phục. '
-                      'Đơn đã gửi hoặc đã lưu nằm trong Trạng thái đồng bộ.',
+                      'Đơn đã gửi hoặc đã lưu nằm trong Giao dịch chưa đồng bộ.',
                     );
                   }
                 }),
@@ -132,7 +132,7 @@ class _VlxdMobileSalesViewState extends State<VlxdMobileSalesView> {
         ),
         _action(
           key: const ValueKey('open-offline-orders'),
-          label: 'Trạng thái đồng bộ',
+          label: 'Giao dịch chưa đồng bộ',
           icon: Icons.cloud_off_outlined,
           onTap: c.isLive
               ? () => Navigator.push(

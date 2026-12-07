@@ -282,7 +282,7 @@ Future<void> _showUnverified(
             MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
           );
         },
-        child: const Text('Mở trạng thái đồng bộ'),
+        child: const Text('Mở giao dịch chưa đồng bộ'),
       ),
     ],
   ),
@@ -299,7 +299,7 @@ Widget _unsettledNotice(BuildContext context, String text, Key key) => Column(
         MaterialPageRoute(builder: (_) => const OfflineOrdersPage()),
       ),
       icon: const Icon(Icons.cloud_sync_outlined),
-      label: const Text('Mở trạng thái đồng bộ'),
+      label: const Text('Mở giao dịch chưa đồng bộ'),
     ),
   ],
 );

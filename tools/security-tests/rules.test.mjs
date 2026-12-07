@@ -273,16 +273,16 @@ function receiptRecords(id, paid, actor = 'owner') {
   if (paid > 0) records.push(['businessEntries', {...receiptEntry, actor, id: `pay-${id}`, ref: `bill-${id}`, kind: 'supplierPay', amount: paid, method: 'cash'}]);
   return records;
 }
-async function receiptSetup() {
+async function receiptSetup(storePath = path) {
   await env.withSecurityRulesDisabled(async c => {
-    await setDoc(doc(c.firestore(), `${path}/products/P1`), {value: product});
-    await setDoc(doc(c.firestore(), `${path}/businessEntries/vendor`), {value: {id: 'vendor', kind: 'supplierProfile'}});
+    await setDoc(doc(c.firestore(), `${storePath}/products/P1`), {value: product});
+    await setDoc(doc(c.firestore(), `${storePath}/businessEntries/vendor`), {value: {id: 'vendor', kind: 'supplierProfile'}});
   });
 }
-async function receiptState(id) {
+async function receiptState(id, storePath = path) {
   let state;
   await env.withSecurityRulesDisabled(async c => {
-    const read = async p => (await getDoc(doc(c.firestore(), `${path}/${p}`))).data();
+    const read = async p => (await getDoc(doc(c.firestore(), `${storePath}/${p}`))).data();
     state = {
       revision: (await read('meta/state'))?.revision ?? 0,
       lots: (await read('products/P1')).value.lots.length,
@@ -302,6 +302,27 @@ function expectState(actual, expected) {
 const nothing = revision => ({revision, lots: 0, move: false, bill: false, pay: false, marker: null});
 const applied = (revision, paid) => ({revision, lots: 1, move: true, bill: true, pay: paid, marker: 'receive-stock-paid.v1'});
 const lockedState = revision => ({...nothing(revision), marker: 'void-receipt.v1'});
+
+test('stock receipt marker is immutable and scoped to each store', async () => {
+  await env.withSecurityRulesDisabled(async c => {
+    await setDoc(doc(c.firestore(), 'stores/hai-soc/members/owner'), {
+      role: 'owner', active: true, mustChangePassword: false,
+    });
+  });
+  for (const storeId of ['bay-hai', 'hai-soc']) {
+    await receiptSetup(`stores/${storeId}`);
+  }
+  for (const [storeId, paid] of [['bay-hai', 30000], ['hai-soc', 0]]) {
+    const storePath = `stores/${storeId}`;
+    const records = receiptRecords('r1', paid);
+    await assertSucceeds(commit(db('owner'), 'owner', 'buy', records, 1, storeId));
+    await assertFails(commit(db('owner'), 'owner', 'resend', records, 2, storeId));
+    expectState(await receiptState('r1', storePath), applied(1, paid > 0));
+    if (storeId === 'bay-hai') {
+      expectState(await receiptState('r1', 'stores/hai-soc'), nothing(0));
+    }
+  }
+});
 
 for (const [kind, paid] of [['debt', 0], ['partial', 30000], ['full', 144000]]) {
   test(`N4: owner writes a ${kind} receipt and its marker in one commit`, async () => {

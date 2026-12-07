@@ -33,7 +33,7 @@ class CheckoutUnverified extends StateError {
   CheckoutUnverified(this.requestId)
     : super(
         'Chưa xác minh được đơn này trên máy chủ, có thể đã lưu. Nội dung đã '
-        'gửi được giữ trong "Trạng thái đồng bộ" và giỏ được khóa. Không bán '
+        'gửi được giữ trong "Giao dịch chưa đồng bộ" và giỏ được khóa. Không bán '
         'lại đơn này khi chưa kiểm tra; có thể bấm "Tạo đơn mới" để bán cho '
         'khách tiếp theo.',
       );
@@ -52,7 +52,7 @@ class ReceiptUnverified extends OperationUnverified {
     : super(
         operationId,
         'Chưa xác minh được phiếu nhập trên máy chủ, có thể đã lưu. Phiếu được '
-        'giữ trong "Trạng thái đồng bộ". Không nhập lại; hãy kiểm tra ở đó.',
+        'giữ trong "Giao dịch chưa đồng bộ". Không nhập lại; hãy kiểm tra ở đó.',
       );
 }
 
@@ -61,7 +61,7 @@ class MoneyUnverified extends OperationUnverified {
     : super(
         operationId,
         'Chưa xác minh được kết quả, có thể đã lưu. Chứng từ được giữ trong '
-        '"Trạng thái đồng bộ". Không lập lại; hãy kiểm tra ở đó.',
+        '"Giao dịch chưa đồng bộ". Không lập lại; hãy kiểm tra ở đó.',
       );
 }
 
@@ -70,7 +70,7 @@ class ReturnUnverified extends OperationUnverified {
     : super(
         operationId,
         'Chưa xác minh được phiếu trả trên máy chủ, có thể đã lưu. Phiếu được '
-        'giữ trong "Trạng thái đồng bộ". Không lập lại và không hoàn tiền hay '
+        'giữ trong "Giao dịch chưa đồng bộ". Không lập lại và không hoàn tiền hay '
         'xuất hàng lần nữa; hãy kiểm tra ở đó.',
       );
 }
@@ -766,7 +766,13 @@ class ShopController extends GetxController {
     }
   }
 
-  Future<T> change<T>(T Function(ShopData d, Actor actor) operation) async {
+  Future<T> change<T>(T Function(ShopData d, Actor actor) operation) =>
+      _change(operation);
+
+  Future<T> _change<T>(
+    T Function(ShopData d, Actor actor) operation, {
+    bool receipt = false,
+  }) async {
     if (busy) {
       throw StateError('Đang lưu dữ liệu, vui lòng chờ.');
     }
@@ -780,7 +786,7 @@ class ShopController extends GetxController {
     current.requireAccess();
 
     // Giữ nguyên cơ chế bảo vệ giao dịch online.
-    if (syncing || syncError != null) {
+    if (syncing || (syncError != null && !(receipt && showingOfflineSnapshot))) {
       throw StateError('Chờ đồng bộ thành công trước khi ghi giao dịch.');
     }
 
@@ -1083,21 +1089,29 @@ class ShopController extends GetxController {
           ) ??
           false);
 
-  /// Saves an owner receipt with supplier settlement. Online, the whole content
-  /// is stored on this device before it is sent; if that fails nothing is sent.
-  Future<void> submitPaidReceipt(OfflineBookOperation command) =>
-      _submitStored(
-        command,
-        type: OfflineBookOperation.paidReceipt,
-        ready: verifyUnitCorrectionReady,
-        journal: (outbox, payload) => outbox.journalBeforeSend(
-          id: command.id,
-          operationType: command.type,
-          payloadJson: payload,
-          onlyWhenSettled: true,
-        ),
-        unverified: ReceiptUnverified.new,
-      );
+  /// [false] means the receipt is safely stored locally and still needs sending.
+  Future<bool> submitStockReceipt(OfflineBookOperation command) {
+    if (!command.isReceipt) throw ArgumentError('Cần giao dịch nhập kho.');
+    return _submitStored(
+      command,
+      type: command.type,
+      ready: null,
+      journal: (outbox, payload) => outbox.journalBeforeSend(
+        id: command.id,
+        operationType: command.type,
+        payloadJson: payload,
+        onlyWhenSettled: command.type == OfflineBookOperation.paidReceipt,
+      ),
+      unverified: ReceiptUnverified.new,
+    );
+  }
+
+  Future<bool> submitPaidReceipt(OfflineBookOperation command) {
+    if (command.type != OfflineBookOperation.paidReceipt) {
+      throw ArgumentError('Cần phiếu mua có hình thức thanh toán.');
+    }
+    return submitStockReceipt(command);
+  }
 
   /// Saves a money document of the shared ledger dialog the same way. It waits
   /// only for unresolved records about the same money; a transfer between funds
@@ -1182,7 +1196,7 @@ class ShopController extends GetxController {
   }
 
   /// Store, send once, then forget the record only when the outcome is certain.
-  Future<void> _submitStored(
+  Future<bool> _submitStored(
     OfflineBookOperation command, {
     required String type,
     required Future<void> Function()? ready,
@@ -1197,10 +1211,14 @@ class ShopController extends GetxController {
         current.id != command.actorId) {
       throw StateError('Không có phiên hợp lệ để lưu $noun.');
     }
-    current.requireAdmin();
+    if (command.isReceipt && type != OfflineBookOperation.paidReceipt) {
+      current.requireAccess();
+    } else {
+      current.requireAdmin();
+    }
     if (!isLive) {
       await change(command.apply);
-      return;
+      return true;
     }
     final outbox = _checkoutOutbox;
     await ready?.call();
@@ -1224,8 +1242,23 @@ class ShopController extends GetxController {
         if (generation != _session) {
           throw StateError('Phiên đăng nhập đã thay đổi. Chưa gửi $noun.');
         }
-        await change(command.apply);
+        await _change(command.apply, receipt: command.isReceipt);
       } catch (error) {
+        final code = StoreReadFailure.codeOf(error);
+        if (command.isReceipt &&
+            generation == _session &&
+            (code == 'unavailable' || code == 'deadline-exceeded')) {
+          // FirestoreRepository reports an ambiguous write as UnconfirmedCommit.
+          // Only a known unsent receipt can become a fresh pending record.
+          try {
+            if (await outbox.deferUnsentReceipt(command.id, payload)) {
+              return false;
+            }
+          } catch (_) {
+            // Keep the original journal if its state could not be changed.
+          }
+          throw unverified(command.id);
+        }
         // Như chốt đơn: chỉ hai trường hợp này máy chủ có thể đã ghi.
         final maybeSaved =
             error is UnconfirmedCommit || error is SessionChangedAfterCommit;
@@ -1237,8 +1270,6 @@ class ShopController extends GetxController {
             kept = true;
           }
         }
-        outboxStamp++;
-        update();
         if (kept && error is UnconfirmedCommit) {
           throw unverified(command.id);
         }
@@ -1251,10 +1282,10 @@ class ShopController extends GetxController {
           await outbox.markSynced(command.id);
         } catch (_) {}
       }
-      outboxStamp++;
-      update();
+      return true;
     } finally {
       _sending.remove(command.id);
+      noteOutboxChanged();
     }
   }
 

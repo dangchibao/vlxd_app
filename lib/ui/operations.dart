@@ -1043,6 +1043,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
   Json? selectedSupplier = resolvedSupplier?['active'] == true ? resolvedSupplier : null;
   final paid = TextEditingController();
   var saving = false;
+  var queued = false;
   String? saveError;
   ReceiptUnverified? unverified;
   // Phiếu có công nợ không được nhập khi máy còn giao dịch chưa rõ kết quả.
@@ -1158,7 +1159,6 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                           ],
                           onChanged: (v) => set(() => method = v!),
                         ),
-                      if (shop.isLive) hint('Mua mới cần kết nối và đồng bộ xong.'),
                     ],
                   ],
                   ListenableBuilder(
@@ -1241,7 +1241,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                     if (settlement == 'partial' && (actualPaid <= 0 || actualPaid >= total)) {
                       throw ArgumentError('Số trả một phần phải lớn hơn 0 và nhỏ hơn tổng tiền nhập.');
                     }
-                    await shop.submitPaidReceipt(
+                    queued = !await shop.submitPaidReceipt(
                       OfflineBookOperation(
                         adminEpoch: openedAdminEpoch,
                         type: OfflineBookOperation.paidReceipt,
@@ -1264,8 +1264,7 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
                       ),
                     );
                   } else if (shop.isLive) {
-                    await _queueBookOperation(
-                      shop,
+                    queued = !await shop.submitStockReceipt(
                       OfflineBookOperation(
                         adminEpoch: openedAdminEpoch,
                         type: supplierId == null ? OfflineBookOperation.receipt : OfflineBookOperation.linkedReceipt,
@@ -1318,8 +1317,13 @@ Future<bool> receiveStock(BuildContext context, Product p) async {
         ),
       ),
     );
-    if (saved == true && context.mounted && !(shop.isLive && settlement == 'untracked')) {
-      _savedNotice(context, 'Đã nhập kho ${p.name}. Phiếu ${readableDocumentCode('PN', 'receipt-$operationId')}.');
+    if (saved == true && context.mounted) {
+      _savedNotice(
+        context,
+        queued
+            ? 'Phiếu đã lưu trên máy, chờ đồng bộ. Tồn kho chưa cập nhật.'
+            : 'Đã nhập kho ${p.name}.',
+      );
     }
     if (unverified != null && context.mounted) {
       final code = readableDocumentCode('PN', 'receipt-$operationId');

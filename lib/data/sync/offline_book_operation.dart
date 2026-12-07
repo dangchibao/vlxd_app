@@ -372,8 +372,8 @@ class OfflineBookOperation {
           ? 'Xác nhận chứng từ ${label.toLowerCase()}'
           : isReturn
           ? 'Xác nhận phiếu ${label.toLowerCase()}'
-          : type == paidReceipt
-          ? 'Xác nhận phiếu nhập có công nợ'
+          : isReceipt
+          ? 'Xác nhận phiếu nhập'
           : '$label offline đã đồng bộ',
       'target': target,
       'detail': 'Xác nhận giao dịch $id',
@@ -415,7 +415,7 @@ class OfflineBookOperation {
   }
 
   static const _resolve =
-      ' Kiểm tra, gửi lại hoặc khóa mã trong "Trạng thái đồng bộ" trước.';
+      ' Kiểm tra, gửi lại hoặc khóa mã trong "Giao dịch chưa đồng bộ" trước.';
 
   /// The same money or goods a stored record is about, and the funds it moves.
   /// Null for records that block nothing here.
@@ -499,7 +499,7 @@ class OfflineBookOperation {
       if (held.target == orderId) {
         return held.type == payment
             ? 'Đơn này còn khoản thu chờ đồng bộ trên máy. Gửi hoặc bỏ trong '
-                  '"Trạng thái đồng bộ" trước.'
+                  '"Giao dịch chưa đồng bộ" trước.'
             : 'Đơn này còn phiếu trả chưa xác minh trên máy. Không hoàn tiền '
                   'lần nữa.$_resolve';
       }

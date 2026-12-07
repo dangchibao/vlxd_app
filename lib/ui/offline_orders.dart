@@ -558,6 +558,17 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
                     : const Icon(Icons.cloud_done_outlined),
                 label: const Text('Kiểm tra trên Firebase'),
               ),
+            if (_canAct && _isOwner && command.isReceipt &&
+                row.status == 'pending' && OutboxRepository.canCancel(row))
+              TextButton(
+                onPressed: checking
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _cancel(row.id);
+                      },
+                child: const Text('Bỏ phiếu'),
+              ),
             TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Đóng'),
@@ -631,12 +642,21 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
       child: ListTile(
         title: Text('${command.label} • ${_shortReference(row.id)}'),
         subtitle: Text(
-          '$detail\n${_statusText(row.status)}${row.status == 'failed' ? '\n${row.lastError ?? ''}' : ''}',
+          '$detail\n${_rowStatus(row)}'
+          '${row.lastError?.startsWith(OutboxRepository.unverifiedPrefix) == true ? '\nMáy chủ có thể đã ghi. Hãy kiểm tra trước khi nhập lại.' : ''}',
         ),
         trailing: _canAct
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (command.isReceipt && row.status == 'failed')
+                    IconButton(
+                      tooltip: 'Kiểm tra trên máy chủ',
+                      onPressed: () => _act(
+                        () => Get.find<ManualOutbox>().check(row.id),
+                      ),
+                      icon: const Icon(Icons.fact_check_outlined),
+                    ),
                   if (_canSend(row))
                     IconButton(
                       tooltip: _sendLabel(row),
@@ -1022,7 +1042,7 @@ class _OfflineOrdersPageState extends State<OfflineOrdersPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       leading: BackButton(onPressed: () => Navigator.of(context).pop()),
-      title: const Text('Trạng thái đồng bộ'),
+      title: const Text('Giao dịch chưa đồng bộ'),
       actions: [
         if (Get.isRegistered<AutoSyncCoordinator>())
           IconButton(
