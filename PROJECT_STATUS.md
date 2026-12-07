@@ -4,14 +4,14 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Cập nhật phiên bản Web/PWA — 07/12/2026 (đang chạy 1.0.22+23)
 
-- Đang chạy **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật; chưa push. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).
+- Đang chạy **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật. Đã push `n5a/money-entry` và `main` ngày 07/12 theo yêu cầu, sau analyze và 787 ca Flutter đạt; mọi mã đang chạy, kể cả phần Codex, đã nằm trong Git. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).
 - Kiểm tra trang thật: 43/43 tệp khớp build, 14/14 đường dẫn mẫu `no-cache`. Edge ẩn giữ sẵn 1.0.21 mở **một lần** đã sang 1.0.22, worker chỉ tải manifest, `version.json`, `build.json` (mã Dart không đổi); giữ localStorage, mở offline được, cache cũ tự dọn, không lỗi trang. Khi mã Dart đổi, thử local tải khoảng 6,5 MB chưa nén thay vì 38 MB.
 - Quay lui: `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.21/firebase.json` (gói khớp 43/43 bản chạy trước đó); máy nhận bản quay lui ở lần mở kế tiếp.
 - Mạng chậm: F5 chờ tối đa khoảng 20 giây rồi mở bản cũ, tải xong mới hiện "Có phiên bản mới".
 
 Lịch sử đợt đầu (1.0.21+22):
 
-- Người dùng duyệt deploy Web ngày 07/12. Đã phát hành **1.0.21+22** lên https://vlxd-bay-hai.web.app lúc 17:05, chỉ Hosting, build `-DisableAutoSync`, mã bản `BFCF8520A0D3370E02580A10`. Mã app so với bản 1.0.20+21 chỉ thêm phần cập nhật phiên bản. Không đụng Rules, Windows, Super Admin; không đăng nhập hoặc ghi dữ liệu thật; chưa push.
+- Người dùng duyệt deploy Web ngày 07/12. Đã phát hành **1.0.21+22** lên https://vlxd-bay-hai.web.app lúc 17:05, chỉ Hosting, build `-DisableAutoSync`, mã bản `BFCF8520A0D3370E02580A10`. Mã app so với bản 1.0.20+21 chỉ thêm phần cập nhật phiên bản. Không đụng Rules, Windows, Super Admin; không đăng nhập hoặc ghi dữ liệu thật.
 - Sau deploy: 43/43 tệp công khai khớp bản build; 14 đường dẫn mẫu đều `Cache-Control: no-cache`, wasm đúng `application/wasm`. Edge ẩn giữ sẵn PWA 1.0.20 đã lên 1.0.21, giữ localStorage, kiểm tra cập nhật báo mới nhất, mở offline được, cache cũ tự dọn, không lỗi trang.
 - Quay lui: gói `.qa/release-1.0.20/public` (39/39 tệp khớp bản đang chạy trước deploy), chạy `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.20/firebase.json`. Worker 1.0.20 không `skipWaiting`, nên sau quay lui máy chỉ đổi khi đóng hết tab/PWA.
 - Nguyên nhân F5 vẫn thấy bản cũ: `web/offline-sw.js` trả `index.html` và tệp ứng dụng từ cache trước, không `skipWaiting`, nên bản mới chờ đến khi đóng hết tab/PWA; Ctrl+F5 bỏ qua Service Worker nên mới thấy. Ngoài ra chỉ kiểm tra khi load/focus, và `main.dart.js`, wasm, asset, đường dẫn sâu được Hosting cho cache 1 giờ.
@@ -21,7 +21,7 @@ Lịch sử đợt đầu (1.0.21+22):
 - Đã kiểm tra: `node --test tools/pwa-worker.test.mjs tools/pwa-update.test.mjs` (15), `super_admin/online/pwa.test.mjs` (3), `flutter test test/app_update_test.dart test/widget_test.dart test/ui_layout_test.dart test/finance_settings_test.dart`, analyze. Edge ẩn với app mẫu: nâng từ worker cũ, F5, kiểm tra khi đang mở, offline, giữ localStorage/IndexedDB. Bản build thật cấu hình Emulator hiện đúng thông báo. Chưa chạy toàn bộ suite, chưa thử PWA cài trên điện thoại.
 - Máy đang dùng 1.0.20+21 trở về trước: lần mở đầu tiên sau deploy vẫn là bản cũ (worker cũ phục vụ, đồng thời tải bản mới); F5 hoặc đóng-mở sau khi tải xong mới là bản mới. Thử trên localhost là lần thứ hai; trên trang thật lần thứ hai còn đang tải, lần thứ ba mới đổi.
 - Super Admin chưa phát hành phần thông báo này; cần duyệt và dựng gói riêng.
-- Commit của đợt này chỉ gồm phần cập nhật phiên bản và số phiên bản. Mã gửi phiếu nhập của Codex (bản 1.0.20+21, 11 file) vẫn chưa commit.
+- Mã gửi phiếu nhập của Codex (bản 1.0.20+21, 11 file) đã commit riêng ở `a4fe1f2`.
 
 ## Gửi phiếu nhập kho khi có mạng — 07/12/2026
 
