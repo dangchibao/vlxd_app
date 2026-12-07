@@ -51,6 +51,7 @@ import '../data/sync/auto_sync_coordinator.dart';
 
 import 'offline_orders.dart';
 
+import 'app_update.dart';
 import 'vlxd_theme.dart';
 import 'display_preferences.dart';
 part 'catalog.dart';
@@ -150,11 +151,18 @@ class _BayHaiAppState extends State<BayHaiApp> {
         final totalScale = (systemScale * display.fontFactor)
             .clamp(0.8, 2.5)
             .toDouble();
+        final app = child ?? const SizedBox.shrink();
+        final update = AppUpdate.instance;
         return MediaQuery(
           data: media.copyWith(textScaler: TextScaler.linear(totalScale)),
-          child: child ?? const SizedBox.shrink(),
+          child: update.supported
+              ? AppUpdateNotice(update: update, child: app)
+              : app,
         );
       },
+      navigatorObservers: [
+        if (AppUpdate.instance.supported) AppUpdate.instance.routes,
+      ],
       home: widget.homeChanges != null
           ? ValueListenableBuilder<Widget?>(
               valueListenable: widget.homeChanges!,

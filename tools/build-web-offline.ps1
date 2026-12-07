@@ -69,26 +69,38 @@ $root = (Resolve-Path -LiteralPath $Output).Path
 $resources = @(
   Get-ChildItem -LiteralPath $root -File -Recurse |
     ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } |
-    Where-Object { $_ -notmatch '^\.|\.symbols$|\.map$|^offline-(sw|manifest)\.js$' } |
+    Where-Object { $_ -notmatch '^\.|\.symbols$|\.map$|^offline-(sw|manifest)\.js$|^build\.json$' } |
     Sort-Object
 )
-foreach ($required in @('index.html', 'main.dart.js', 'sqlite3.wasm', 'drift_worker.js', 'flutter_bootstrap.js')) {
+foreach ($required in @('index.html', 'main.dart.js', 'sqlite3.wasm', 'drift_worker.js', 'flutter_bootstrap.js', 'app-update.js', 'version.json')) {
   if ($required -notin $resources) { throw "Missing web resource: $required" }
 }
 # Windows PowerShell 5.1-compatible SHA-256 and UTF-8 without BOM.
-$fingerprint = ($resources | ForEach-Object {
-  $fullPath = Join-Path $root ($_.Replace('/', [IO.Path]::DirectorySeparatorChar))
-  "$_=$((Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash)"
-}) -join "`n"
+function Get-ResourceHash([string]$Name) {
+  $fullPath = Join-Path $root ($Name.Replace('/', [IO.Path]::DirectorySeparatorChar))
+  (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
+}
+$hashes = [ordered]@{}
+foreach ($name in $resources) { $hashes[$name] = Get-ResourceHash $name }
+# The service worker is part of the release: changing it alone must give a new
+# version, or it would write into the cache that is being served.
+$fingerprint = (@($resources | ForEach-Object { "$_=$($hashes[$_])" }) +
+  "offline-sw.js=$(Get-ResourceHash 'offline-sw.js')") -join "`n"
 $sha = [System.Security.Cryptography.SHA256]::Create()
 try {
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($fingerprint)
   $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
 } finally { $sha.Dispose() }
 $version = $hash.Substring(0, 24)
-$manifest = @{ version = $version; files = $resources } | ConvertTo-Json -Compress -Depth 5
-$outPath = Join-Path $root 'offline-manifest.js'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+# build.json tells a running page which release it is.
+$app = Get-Content -LiteralPath (Join-Path $root 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$build = @{ version = "$($app.version)+$($app.build_number)"; id = $version } | ConvertTo-Json -Compress
+[System.IO.File]::WriteAllText((Join-Path $root 'build.json'), $build, $utf8NoBom)
+$hashes['build.json'] = Get-ResourceHash 'build.json'
+$manifest = @{ version = $version; files = @($resources) + 'build.json'; hashes = $hashes } |
+  ConvertTo-Json -Compress -Depth 5
+$outPath = Join-Path $root 'offline-manifest.js'
 [System.IO.File]::WriteAllText($outPath, "self.vlxdOfflineManifest = $manifest;", $utf8NoBom)
 Write-Output "Web offline build complete: $version"
 Write-Output "Output: $root"

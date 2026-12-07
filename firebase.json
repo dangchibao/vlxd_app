@@ -17,7 +17,7 @@
     ],
     "headers": [
       {
-        "source": "/offline-@(sw|manifest).js",
+        "source": "**",
         "headers": [
           {
             "key": "Cache-Control",
@@ -31,15 +31,6 @@
           {
             "key": "Content-Type",
             "value": "application/wasm"
-          }
-        ]
-      },
-      {
-        "source": "/@(index.html|flutter_service_worker.js|version.json|flutter_bootstrap.js)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "no-cache"
           }
         ]
       }

@@ -2827,14 +2827,18 @@ class SettingsPage extends StatelessWidget {
       const SizedBox(height: 12),
       LayoutBuilder(builder: (context, box) {
         const display = VlxdDisplayPreferencesPanel();
+        final version = [
+          if (AppUpdate.instance.supported)
+            AppUpdatePanel(update: AppUpdate.instance),
+        ];
         Widget stack(List<Widget> cards) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final (i, card) in cards.indexed) ...[if (i != 0) const SizedBox(height: 12), card],
         ]);
         if (box.maxWidth < 900 * MediaQuery.textScalerOf(context).scale(1)) {
-          return stack([display, accounts, notifications, printer]);
+          return stack([display, ...version, accounts, notifications, printer]);
         }
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: stack([display, accounts])), const SizedBox(width: 16),
+          Expanded(child: stack([display, ...version, accounts])), const SizedBox(width: 16),
           Expanded(child: stack([notifications, printer])),
         ]);
       }),

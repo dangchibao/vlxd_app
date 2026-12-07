@@ -2,6 +2,17 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
+## Cập nhật phiên bản Web/PWA — 07/12/2026 (mã local, CHƯA deploy)
+
+- Nguyên nhân F5 vẫn thấy bản cũ: `web/offline-sw.js` trả `index.html` và tệp ứng dụng từ cache trước, không `skipWaiting`, nên bản mới chờ đến khi đóng hết tab/PWA; Ctrl+F5 bỏ qua Service Worker nên mới thấy. Ngoài ra chỉ kiểm tra khi load/focus, và `main.dart.js`, wasm, asset, đường dẫn sâu được Hosting cho cache 1 giờ.
+- Sửa: Service Worker tải đủ bản mới, đối chiếu SHA-256 rồi mới nhận quyền; trang đang mở giữ đúng tệp bản cũ; cache cũ chỉ xóa khi không còn trang dùng. `web/app-update.js` kiểm tra khi mở, F5, quay lại từ nền, có mạng lại và mỗi 30 phút; chỉ tự tải lại trước khi app khởi động (một lần cho mỗi bản). Khi app đang chạy chỉ hiện "Có phiên bản mới" (**Cập nhật ngay** / **Để sau**); không cập nhật khi đang lưu giao dịch, đang mở hộp thoại thì phải bấm lần hai. Cài đặt có phiên bản hiện tại và **Kiểm tra cập nhật**. Không đụng IndexedDB, localStorage, đăng nhập, Outbox.
+- Phiên bản tự động: `tools/build-web-offline.ps1` sinh `build.json` và hash từng tệp; mã bản đổi khi bất kỳ tệp hay Service Worker đổi. `firebase.json` đặt `Cache-Control: no-cache` cho mọi tệp.
+- Super Admin không bị lỗi F5 (chỉ dùng mạng, `no-store`); thêm thông báo khi tab/PWA để mở lâu trong `super_admin/integration/public/pwa.js`. Khóa phát hành giữ nguyên.
+- Đã kiểm tra: `node --test tools/pwa-worker.test.mjs tools/pwa-update.test.mjs` (15), `super_admin/online/pwa.test.mjs` (3), `flutter test test/app_update_test.dart test/widget_test.dart test/ui_layout_test.dart test/finance_settings_test.dart`, analyze. Edge ẩn với app mẫu: nâng từ worker cũ, F5, kiểm tra khi đang mở, offline, giữ localStorage/IndexedDB. Bản build thật cấu hình Emulator hiện đúng thông báo. Chưa chạy toàn bộ suite, chưa thử PWA cài trên điện thoại.
+- Máy đang dùng 1.0.20+21 trở về trước: lần F5/mở đầu tiên sau deploy vẫn là bản cũ (worker cũ phục vụ, đồng thời tải bản mới), lần F5 hoặc đóng-mở thứ hai là bản mới. Từ bản này trở đi một lần F5 là đủ.
+- Khi được duyệt deploy: build `tools/build-web-offline.ps1 -DisableAutoSync`, chỉ deploy Hosting với `firebase.json` mới (nếu dùng gói `.qa/release-*` phải chép phần `headers` mới); nâng số phiên bản trong `pubspec.yaml`; sau deploy kiểm tra `main.dart.js` trả `Cache-Control: no-cache` (Hosting Emulator trên Windows không áp header nên chưa kiểm tra được ở local). Super Admin cần duyệt và dựng gói riêng.
+- Commit của đợt này chỉ gồm phần cập nhật phiên bản. Mã 1.0.20+21 của Codex (12 file) vẫn chưa commit.
+
 ## Super Admin sửa REST 502 và lưu trữ lịch sử — 07/12/2026
 
 - Đã phát hành Super Admin production `c039d732-83b5-40b3-8e66-0fbc43269927` từ `6173fef` theo yêu cầu. Bản quay lui `be9f8508-fb33-4f4e-a822-a315db724296`. Đối chiếu 16/16 tệp và cấu hình quản trị. Phiên Edge đã xác thực mở đủ bốn trang ở cả hai cửa hàng. Kiểm tra dữ liệu báo Bảy Hải chưa có dữ liệu nghiệp vụ, Hai Sóc có 5 mục đồng bộ cần đối chiếu. Lịch sử sao chép chưa có bản ghi. Lịch sử nghiệp vụ đọc được ở cả hai cửa hàng, chưa đặt mốc làm mới. Không chạy thao tác ghi dữ liệu hoặc thử hoàn tác/khôi phục trên production.
