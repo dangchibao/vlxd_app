@@ -1,8 +1,14 @@
 # Tiến độ VLXD Hai Sóc – Bảy Hải
 
-Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
+Cập nhật: **07/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
-## Rà soát hiệu năng và ổn định Web/PWA — 07/12/2026 (commit local, CHƯA deploy)
+## Rà soát hiệu năng và ổn định Web/PWA — 07/12/2026 (đã phát hành 1.0.23+24)
+
+**Phát hành** (người dùng yêu cầu đẩy lên Web/PWA và Windows):
+- Web: **1.0.23+24**, mã bản `03C31DD2093DE8639224539D`, chỉ Hosting, tắt tự gửi Outbox. Trang thật khớp 43/43 tệp, đều `no-cache`; Edge ẩn giữ 1.0.22 đã lên 1.0.23 (thử bằng hai gói trên localhost), mở mới trang thật ra màn chọn cửa hàng, không lỗi trang.
+- Windows: đã cài 1.0.23 trên máy này (trước đó 1.0.20), tắt tự gửi Outbox. 23/23 tệp cài khớp build, mở được rồi đóng, 8/8 tệp dữ liệu cục bộ giữ nguyên SHA-256 (chưa chọn cửa hàng). Bộ cài `release/installers/VLXD_App_Setup_1.0.23.exe`, chưa ký, SHA-256 `B33D524CA9EDAE243A044070C22DAE50100F27564AEDC3C128FB8A86D7DF9F20`. Bản sao dữ liệu `D:/VLXD_Backups/windows-before-1.0.23-20261207-192431`.
+- Quay lui Web: `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.22/firebase.json`. Quay lui Windows: bộ cài 1.0.20.
+- Không đụng Rules, schema, Super Admin hay dữ liệu thật. **Chưa push GitHub.**
 
 Phạm vi: 6 lỗi người dùng gặp và rà soát mở rộng. Đo trên Edge + Firebase Emulator `demo-vlxd-tests`, CPU chậm 4 lần; **chưa thử trên iPhone/Android thật**. Không đụng Rules, schema, xác thực, Outbox hay dữ liệu thật.
 
@@ -36,9 +42,9 @@ Phạm vi: 6 lỗi người dùng gặp và rà soát mở rộng. Đo trên Edg
 
 **Kiểm tra:** `flutter analyze` sạch; 800/800 ca Flutter đạt. Edge + Emulator: đăng nhập tự đồng bộ, Firestore treo thì báo "Kết nối chậm" sau 15 s và tự phục hồi không tải lại, ô tìm kiếm giữ chữ và con trỏ khi màn hình co.
 
-## Cập nhật phiên bản Web/PWA — 07/12/2026 (đang chạy 1.0.22+23)
+## Cập nhật phiên bản Web/PWA — 07/12/2026 (1.0.22+23, đã thay bằng 1.0.23+24)
 
-- Đang chạy **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật. Đã push `n5a/money-entry` và `main` ngày 07/12 theo yêu cầu, sau analyze và 787 ca Flutter đạt; mọi mã đang chạy, kể cả phần Codex, đã nằm trong Git. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).
+- Bản **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật. Đã push `n5a/money-entry` và `main` ngày 07/12 theo yêu cầu, sau analyze và 787 ca Flutter đạt; mọi mã đang chạy, kể cả phần Codex, đã nằm trong Git. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).
 - Kiểm tra trang thật: 43/43 tệp khớp build, 14/14 đường dẫn mẫu `no-cache`. Edge ẩn giữ sẵn 1.0.21 mở **một lần** đã sang 1.0.22, worker chỉ tải manifest, `version.json`, `build.json` (mã Dart không đổi); giữ localStorage, mở offline được, cache cũ tự dọn, không lỗi trang. Khi mã Dart đổi, thử local tải khoảng 6,5 MB chưa nén thay vì 38 MB.
 - Quay lui: `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.21/firebase.json` (gói khớp 43/43 bản chạy trước đó); máy nhận bản quay lui ở lần mở kế tiếp.
 - Mạng chậm: F5 chờ tối đa khoảng 20 giây rồi mở bản cũ, tải xong mới hiện "Có phiên bản mới".
