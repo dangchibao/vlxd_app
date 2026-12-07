@@ -153,7 +153,7 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
   const render=()=>{const q=search.e.value.trim().toLocaleLowerCase('vi');const groups=data.groups.filter(g=>(g.name||'Chưa gán nhà cung cấp').toLocaleLowerCase('vi').includes(q));list.replaceChildren(table(['Nhà cung cấp','Số hàng','Thao tác'],groups.map(g=>[g.name||'Chưa gán nhà cung cấp',g.rows.length,button('Chi tiết / chỉnh sửa',()=>edit(g))])));if(!groups.length)list.append(node('p','Không tìm thấy nhà cung cấp.'));};search.e.addEventListener('input',render);render();
  }
  async function transfer(request) {
-  const panel=card('Chuyển hàng giữa hai cửa hàng','Chọn lô gửi và hàng nhận, rồi xem trước phiếu chuyển.');
+  const panel=card('Chuyển hàng giữa hai cửa hàng');
   $('content').append(panel);
   if(!valid()){panel.append(node('p','Chức năng đang khóa.','muted'));return;}
   const stores=Object.entries(state.config.stores);
@@ -161,16 +161,26 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
   source.select.value=state.store==='all'?'bay-hai':state.store;
   const other=()=>source.select.value==='bay-hai'?'hai-soc':'bay-hai';
   const target=node('p'), product=choose('Hàng gửi',[['','Chọn hàng']]), lot=choose('Lô xuất',[['','Chọn lô']]);
-  const search=input('Tìm hàng nhận theo tên, mã, quy cách'), qty=input('Số lượng gửi'), reason=input('Lý do chuyển hàng');
-  const newCode=input('Mã hàng mới ở cửa hàng nhận'), picked=node('p'), results=node('div'), out=node('div');
-  newCode.wrap.hidden=true;
+  const search=input('Tìm theo tên hoặc mã'), qty=input('Số lượng gửi'), reason=input('Lý do chuyển hàng');
+  qty.e.inputMode='decimal';
+  const newCode=input('Mã sản phẩm mới'), picked=node('p'), results=node('div'), out=node('div');
+  const lotInfo=node('p'), quantityInfo=node('p'), codeInfo=node('p'), photoPreview=node('div');
+  for(const status of [lotInfo,quantityInfo,codeInfo,picked])status.setAttribute('aria-live','polite');
   const checkbox=label=>{const el=document.createElement('input'),wrap=node('label',undefined,'check-confirm');el.type='checkbox';wrap.append(el,node('span',label));return {el,wrap};};
   const conversion=checkbox('Xác nhận dùng quy đổi đã khai báo'), remember=checkbox('Ghi nhớ cặp hàng trên trình duyệt này');
   const form=node('div',undefined,'field-grid');
-  form.append(source.wrap,product.wrap,lot.wrap,qty.wrap,reason.wrap);
-  panel.append(form,target,search.wrap,results,picked,newCode.wrap,conversion.wrap,remember.wrap);
-  const newProduct=Symbol();
-  let sources=[], destinations=[], selected='', version=0, epoch=0;
+  form.append(source.wrap,product.wrap,lot.wrap,qty.wrap);
+  const full=button('Chuyển hết',()=>{qty.e.value=String(maximum()/10000);quantityChanged();});
+  const choices=node('fieldset'), existing=node('div'), copy=node('div');
+  choices.append(node('legend','Sản phẩm tại cửa hàng nhận'));
+  function radio(label,value){const el=document.createElement('input'),wrap=node('label',undefined,'check-confirm');el.type='radio';el.name='transfer-destination';el.value=value;wrap.append(el,node('span',label));choices.append(wrap);return el;}
+  const existingMode=radio('Chọn sản phẩm đã có','existing'), copyMode=radio('Sao chép thành sản phẩm mới','copy');
+  existingMode.checked=true;
+  existing.append(search.wrap,results,picked,photoPreview,conversion.wrap,remember.wrap);
+  copy.append(newCode.wrap,codeInfo);
+  choices.append(existing,copy);
+  panel.append(form,lotInfo,full,quantityInfo,target,choices,reason.wrap);
+  let sources=[], destinations=[], selected='', version=0, epoch=0, lots=[];
   const invalidate=()=>{version++;out.replaceChildren();};
   const option=(value,label)=>{const o=node('option',label);o.value=value;return o;};
   const from=()=>sources.find(row=>row.id===product.select.value)?.value;
@@ -185,13 +195,59 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
    if(!remove)list.push([bay,hai]);
    try{localStorage.setItem(linkKey,JSON.stringify(list));}catch{picked.textContent='Không lưu được gợi ý trên trình duyệt.';}
   }
+  function codeProblem(value){
+   const code=value.trim();
+   if(!code||code.length>40||!/^[\p{L}\p{N} ._-]+$/u.test(code))return 'Nhập mã hợp lệ, tối đa 40 ký tự.';
+   if(destinations.some(r=>r.value.code?.trim().toLowerCase()===code.toLowerCase()))return 'Mã này đã có tại cửa hàng nhận.';
+   return '';
+  }
+  function quantity(){
+   const amount=scaledQuantity(qty.e.value);
+   if(amount<=0)throw Error('Số lượng gửi phải lớn hơn 0.');
+   if(amount>maximum())throw Error('Số lượng gửi vượt tồn khả dụng.');
+   return amount;
+  }
+  const selectedLot=()=>lots.find(l=>l.id===lot.select.value);
+  const maximum=()=>Math.max(0,Math.min(1e10,available(from()),(selectedLot()?.area??0)-(selectedLot()?.reserved??0)));
+  function quantityChanged(){
+   invalidate();quantityInfo.textContent='';
+   qty.e.removeAttribute('aria-invalid');
+   const l=selectedLot();if(!l)return;
+   const unit=from().unit, display=n=>formatValue('area',n)+' '+unit;
+   lotInfo.textContent='Trong lô '+display(l.area)+' · Khả dụng '+display(l.area-l.reserved)+(maximum()<l.area-l.reserved?' · Được chuyển tối đa '+display(maximum()):'');
+   if(!qty.e.value.trim())return;
+   try{quantityInfo.textContent='Còn trong lô sau chuyển '+display(l.area-quantity());}
+   catch(error){quantityInfo.textContent=error.message;qty.e.setAttribute('aria-invalid','true');}
+  }
+  function imageOf(value){
+   const src=photoSource(value?.images?.[0]);
+   if(!src)return null;
+   const img=document.createElement('img');img.src=src;img.alt='';img.width=36;img.height=36;return img;
+  }
   function pick(id){
    selected=id;conversion.el.checked=false;invalidate();
    const row=destinations.find(r=>r.id===id)?.value;
    conversion.wrap.hidden=!row||row.unit===from()?.unit;
-   newCode.wrap.hidden=id!==newProduct;
-   picked.textContent=row?`Hàng nhận đã chọn · ${row.code} · ${row.name}`:id===newProduct?'Sao chép danh mục và nhập lô mới':'Chưa chọn hàng nhận';
-   if(id===newProduct)newCode.e.value=from()?.code??'';
+   remember.wrap.hidden=!row;
+   remember.el.checked=false;
+   photoPreview.replaceChildren();
+   picked.textContent=row?'Hàng nhận đã chọn · '+row.code+' · '+row.name:'Chưa chọn sản phẩm nhận.';
+   if(row&&!row.images){
+    const store=other();
+    api('stores/'+store+'/products/'+encodeURIComponent(id)).then(detail=>{
+     if(selected===id&&other()===store&&existingMode.checked&&request===state.request){
+      const image=imageOf(detail.value);if(image)photoPreview.replaceChildren(image);
+     }
+    }).catch(()=>{});
+   }
+   suggest();
+  }
+  function modeChanged(){
+   existing.hidden=copyMode.checked;copy.hidden=existingMode.checked;
+   const proposed=from()?.code??'';
+   newCode.e.value=codeProblem(proposed)?'':proposed;
+   codeInfo.textContent=copyMode.checked&&proposed&&!newCode.e.value?codeProblem(proposed):'';
+   pick('');
   }
   function suggest(){
    results.replaceChildren();
@@ -199,25 +255,30 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
    const remembered=links().find(entry=>entry[source.select.value==='bay-hai'?0:1]===p.id);
    const linked=remembered?.[source.select.value==='bay-hai'?1:0];
    const query=terms(search.e.value), words=new Set(terms([p.name,p.brand,p.size,p.unit,p.secondaryUnit].join(' ')));
-   const matches=destinations.filter(({value})=>query.every(word=>normalizeSearch(descriptor(value)).includes(word)));
+   const matches=destinations.filter(({value})=>!isRetired(value)&&query.every(word=>normalizeSearch(descriptor(value)).includes(word)));
    const ranked=matches.map(row=>({row,score:(row.id===linked?10000:0)+terms(descriptor(row.value)).filter(word=>words.has(word)).length}));
    ranked.sort((a,b)=>b.score-a.score);
    for(const {row:{id,value}} of ranked.slice(0,10)){
     const action=button(`${id===linked?'Đã liên kết · ':''}${value.code} · ${value.name}`,()=>pick(id));
-    const photo=photoSource(value.images?.[0]);
-    if(photo){
-     const image=document.createElement('img');image.src=photo;image.alt='';image.width=36;image.height=36;action.prepend(image);
-    }
+    action.setAttribute('aria-pressed',String(id===selected));
+    const image=imageOf(value);if(image)action.prepend(image);
     const item=node('div');item.append(action,node('small',` ${value.size??''} · ${value.unit??'—'} · ${money(value.price)} · khả dụng ${formatValue('area',available(value))}`));results.append(item);
    }
+   if(!ranked.length)results.append(node('p','Không tìm thấy sản phẩm phù hợp.','muted'));
    if(ranked.length>10)results.append(node('p','Nhập thêm từ khóa để thu hẹp kết quả.','muted'));
-   if(linked)results.append(button('Hủy liên kết đã nhớ',()=>{saveLink(p.id,linked,true);pick('');suggest();}));
-   results.append(button('Sao chép thành hàng mới',()=>pick(newProduct)));
+   if(linked)results.append(button('Hủy liên kết đã nhớ',()=>{saveLink(p.id,linked,true);pick('');}));
   }
   function sourceProductChanged(){
-   const p=from();lot.select.replaceChildren(option('','Chọn lô'));
-   for(const [i,l] of (p?.lots??[]).entries())if(l.area>l.reserved)lot.select.append(option(l.id,`Lô ${l.lotNumber??i+1} · khả dụng ${formatValue('area',l.area-l.reserved)} ${p.unit} · giá vốn ${money(l.cost)}`));
-   search.e.value='';remember.el.checked=false;pick('');suggest();
+   const p=from(), batches=p?.lots;
+   const valid=l=>l&&typeof l.id==='string'&&l.id.trim()&&batches.filter(row=>row?.id===l.id).length===1&&Number.isSafeInteger(l.area)&&Number.isSafeInteger(l.reserved)&&l.reserved>=0&&Number.isSafeInteger(l.cost)&&l.cost>=0&&l.cost<=1e9;
+   const invalid=Array.isArray(batches)&&batches.some(l=>!valid(l));
+   lots=p&&Array.isArray(batches)&&!invalid&&available(p)>0?batches.filter(l=>l.area>l.reserved):[];
+   lot.select.replaceChildren(option('','Chọn lô'),...lots.map((l,i)=>option(l.id,'Lô '+(l.lotNumber??(i+1))+' · Khả dụng '+formatValue('area',l.area-l.reserved)+' '+p.unit)));
+   if(lots.length===1)lot.select.value=lots[0].id;
+   lot.select.disabled=!lots.length;
+   qty.e.value='';qty.e.disabled=!lot.select.value;full.disabled=!lot.select.value;
+   lotInfo.textContent=!p?'':!Array.isArray(batches)||(!batches.length&&p.stock>0)?'Thiếu dữ liệu lô hàng. Kiểm tra lại tồn kho.':!batches.length?'Sản phẩm chưa có lô nhập kho.':invalid?'Dữ liệu lô không hợp lệ. Kiểm tra lại tồn kho.':!lots.length?'Hết tồn khả dụng hoặc hàng đang được giữ.':lots.length>1?'Chọn lô cần xuất.':'';
+   search.e.value='';choices.hidden=!p;existingMode.checked=true;modeChanged();quantityChanged();
   }
   async function refresh(){
    const n=++epoch, alive=()=>n===epoch&&request===state.request;
@@ -226,19 +287,25 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
    const [a,b]=await Promise.all([source.select.value,other()].map(store=>scanRows(api,store,'products',{alive,max:2000})));
    if(!alive()||!a||!b)return;
    if(a.truncated||b.truncated)throw Error('Danh mục chưa tải đầy đủ.');
-   sources=a.rows.filter(r=>!isRetired(r.value));destinations=b.rows.filter(r=>!isRetired(r.value));
-   product.select.replaceChildren(option('','Chọn hàng'),...sources.map(r=>option(r.id,`${r.value.code} · ${r.value.name}`)));
+   sources=a.rows.filter(r=>!isRetired(r.value));destinations=b.rows;
+   product.select.replaceChildren(option('',sources.length?'Chọn hàng':'Cửa hàng gửi chưa có sản phẩm'),...sources.map(r=>option(r.id,`${r.value.code} · ${r.value.name}`)));
   }
   source.select.onchange=()=>run(refresh);product.select.onchange=sourceProductChanged;search.e.oninput=suggest;
-  for(const e of [lot.select,qty.e,reason.e,newCode.e,conversion.el,remember.el])e.addEventListener('input',invalidate);
+  lot.select.onchange=()=>{qty.e.value='';qty.e.disabled=full.disabled=!lot.select.value;lotInfo.textContent='Chọn lô cần xuất.';quantityChanged();};
+  qty.e.oninput=quantityChanged;existingMode.onchange=copyMode.onchange=modeChanged;
+  newCode.e.oninput=()=>{invalidate();codeInfo.textContent=codeProblem(newCode.e.value);newCode.e.setAttribute('aria-invalid',String(Boolean(codeInfo.textContent)));};
+  for(const e of [reason.e,conversion.el,remember.el])e.addEventListener('input',invalidate);
   const review=button('Xem trước phiếu chuyển',async()=>{
-   if(!from()||!lot.select.value||!selected)throw Error('Chọn hàng gửi, lô xuất và hàng nhận.');
+   if(!selectedLot())throw Error('Chọn lô xuất hợp lệ.');
+   const amount=quantity();
+   if(copyMode.checked){const problem=codeProblem(newCode.e.value);if(problem)throw Error(problem);}
+   else if(!selected)throw Error('Chọn sản phẩm nhận để xác nhận.');
    invalidate();const v=version;review.disabled=true;
-   const save=remember.el.checked;
+   const save=existingMode.checked&&remember.el.checked;
    try {
     const plan=await api('admin/transfer/preview',{source:source.select.value,target:other(),productId:from().id,
-     ...(selected===newProduct?{newCode:newCode.e.value}:{destinationProductId:selected}),confirmConversion:conversion.el.checked,
-     lotId:lot.select.value,quantity:scaledQuantity(qty.e.value),reason:reason.e.value});
+     ...(copyMode.checked?{newCode:newCode.e.value.trim()}:{destinationProductId:selected}),confirmConversion:conversion.el.checked,
+     lotId:lot.select.value,quantity:amount,reason:reason.e.value});
     if(v!==version||request!==state.request)return;
     const t=plan.transfer, summary=card('Dự kiến chuyển hàng',`${storeName(t.source)} → ${storeName(t.target)}`);
     for(const [store,id,code,amount,unit] of [[t.source,t.productId,t.code,t.quantity,t.unit],[t.target,t.destinationProductId,t.destinationCode,t.receivedQuantity,t.destinationUnit]]){

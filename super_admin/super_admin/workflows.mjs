@@ -7,10 +7,20 @@ const active=p=>p?.active!==false&&!p?.deleted&&!p?.archivedFromLists;
 const qty=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000000;
 const price=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 export function transferInputs(snapshots,{source,target,productId,destinationProductId,newCode,confirmConversion,lotId,quantity,reason},id){
- assertStore(source);assertStore(target);assertId(productId);assertId(lotId);reason=reasonText(reason);
- if(source===target||!qty(quantity)||quantity===0)fail('Chọn hai cửa hàng khác nhau và số lượng chuyển lớn hơn 0.');
+ assertStore(source);assertStore(target);assertId(productId);reason=reasonText(reason);
+ if(source===target)fail('Chọn hai cửa hàng khác nhau.');
+ if(!qty(quantity)||quantity===0)fail('Nhập số lượng gửi lớn hơn 0 và trong giới hạn cho phép.');
  const src=snapshots[source].data.products.find(p=>p.id===productId);
- if(!src||!active(src)||!Array.isArray(src.lots)||typeof src.code!=='string'||!src.code.trim())fail('Hàng nguồn không còn hoạt động hoặc không hợp lệ.');
+ if(!src||!active(src)||typeof src.code!=='string'||!src.code.trim())fail('Hàng gửi không còn hoạt động hoặc không hợp lệ.');
+ if(!Array.isArray(src.lots)||(!src.lots.length&&src.stock>0))fail('Thiếu dữ liệu lô hàng. Kiểm tra lại tồn kho.');
+ if(!src.lots.length)fail('Hàng gửi chưa có lô nhập kho.');
+ if(src.lots.some(row=>!Number.isSafeInteger(row?.area)||!qty(row.reserved)))fail('Dữ liệu số lượng lô không hợp lệ. Kiểm tra lại tồn kho.');
+ const available=src.lots.reduce((sum,row)=>sum+row.area-row.reserved,0);
+ if(!Number.isSafeInteger(available)||available<quantity)fail('Tổng tồn khả dụng của hàng gửi không đủ.');
+ assertId(lotId);
+ const matches=src.lots.filter(l=>l.id===lotId),lot=matches[0];
+ if(matches.length!==1||!qty(lot.area)||!price(lot.cost))fail('Lô xuất không hợp lệ hoặc chưa rõ giá vốn.');
+ if(lot.area-lot.reserved<quantity)fail('Số lượng gửi vượt tồn khả dụng của lô.');
  const products=snapshots[target].data.products;
  if ((destinationProductId!=null)===(newCode!=null)) fail('Chọn hàng nhận hoặc nhập mã hàng mới.');
  let dst, create;
@@ -24,10 +34,6 @@ export function transferInputs(snapshots,{source,target,productId,destinationPro
    dst=products.find(p=>p.id===destinationProductId);
  }
  if(!dst||!active(dst)||!Array.isArray(dst.lots)||!src.unit||!dst.unit)fail('Hàng nhận không còn hoạt động hoặc thiếu đơn vị.');
- const matches=src.lots.filter(l=>l.id===lotId),lot=matches[0];
- if(matches.length!==1||!qty(lot.area)||!qty(lot.reserved)||lot.area-lot.reserved<quantity||!price(lot.cost))fail('Lô nguồn thiếu tồn có thể chuyển, đang giữ hàng hoặc chưa rõ giá vốn.');
- const available=src.lots.reduce((sum,row)=>sum+row.area-row.reserved,0);
- if(!Number.isSafeInteger(available)||available<quantity)fail('Tổng tồn khả dụng của hàng gửi không đủ.');
  let receivedQuantity=quantity, receivedCost=lot.cost;
  if(src.unit!==dst.unit){
    const factors=[];

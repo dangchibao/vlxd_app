@@ -1,6 +1,21 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {seedStores,demoAdapter} from '../demo.mjs';import {LocalState,hash,verifyBackup} from '../state.mjs';import {Operations} from '../operations.mjs';import {transferInputs,catalogImportCommands,relatedProduct} from '../workflows.mjs';import {importRows,salesReport,parseCsv} from '../public/business-ui.js';import {dailyBackup,listDaily,readDaily} from '../automatic-backup.mjs';
 const actor={uid:'admin'},input={source:'bay-hai',target:'hai-soc',productId:'DEMO-GACH-1',destinationProductId:'DEMO-GACH-1',lotId:'LOT-DEMO-GACH-1',quantity:10000,reason:'Chuyển thử một mét vuông'};
+test('source lot diagnostics block missing, malformed, held or insufficient inventory',()=>{
+ const check=(change,message,overrides={})=>{
+   const stores=seedStores();
+   change(stores['bay-hai'].data.products[0]);
+   assert.throws(()=>transferInputs(stores,{...input,...overrides},'x'),message);
+ };
+ check(p=>p.lots=[],/chưa có lô nhập kho/);
+ check(p=>{p.stock=10000;p.lots=[];},/Thiếu dữ liệu lô/);
+ check(p=>delete p.lots[0].reserved,/Dữ liệu số lượng lô không hợp lệ/);
+ check(p=>{p.lots[0].reserved=p.lots[0].area;},/Tổng tồn khả dụng/);
+ check(p=>p.lots.push({...p.lots[0],id:'another-lot'}),/vượt tồn khả dụng của lô/,{quantity:720001});
+ check(()=>{},/Số lượng gửi|số lượng gửi/,{quantity:-1});
+ const stores=seedStores();
+ assert.equal(transferInputs(stores,{...input,quantity:720000},'x').quantity,720000);
+});
 test('explicit target ID and exact declared conversion preserve inventory value',()=>{
  const stores=seedStores(),dst=stores['hai-soc'].data.products[0];
  dst.id='OTHER-SKU';dst.code='HS-GACH';dst.unit='thùng';dst.secondaryUnit='';

@@ -4,6 +4,8 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Super Admin chuyển hàng giữa hai cửa hàng — 07/12/2026
 
+- Bản UI local: tự chọn lô duy nhất, giải thích trường hợp thiếu lô/hết khả dụng, tính tồn lô còn lại khi nhập và có nút **Chuyển hết**. Tách lựa chọn hàng nhận bằng radio và kiểm tra mã mới kể cả khi trùng hàng đã ẩn. Chẩn đoán chỉ đọc ghi nhận danh mục Bảy Hải chưa có sản phẩm, 62 sản phẩm đang hoạt động ở Hai Sóc chưa có lô trong bản ghi. App không tự tạo lô để bù dữ liệu thiếu. Đạt 12 ca nghiệp vụ, 2 ca Emulator, 13 ca đọc dữ liệu/API và Edge mẫu ở 390/1440 px. Chưa phát hành bản UI này.
+
 - Đã phát hành lên Cloudflare Pages production `vlxd-admin` theo yêu cầu ngày 07/12. Deployment `be9f8508-fb33-4f4e-a822-a315db724296` từ commit `91d8323`. Bản quay lui `36e5bed0-eb45-40ea-9b85-627858f59e28`. Xác nhận 16/16 tệp công khai khớp gói phát hành, trang chính công bố chế độ cho ghi với 71 lệnh và API chuyển kho yêu cầu đăng nhập. Phát hành mã Super Admin, không tạo giao dịch production.
 
 - Chọn hàng nhận theo ID hoặc sao chép thành mã mới. Phiếu hiển thị mã hai đầu, lượng gửi/nhận và tồn dự kiến. Backend chỉ cho phép quy đổi khác đơn vị chính khi danh mục có hệ số rõ ràng, người dùng xác nhận và số lượng cùng giá vốn quy đổi chính xác. Hai đầu ghi cùng phiếu, lưu ID đối ứng và nguồn gốc lô. Cặp gợi ý do người dùng lưu trên trình duyệt, dùng được hai chiều và có thể thay hoặc hủy.
