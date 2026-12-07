@@ -2,13 +2,18 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
-## Cập nhật phiên bản Web/PWA — 07/12/2026 (đã phát hành 1.0.21+22)
+## Cập nhật phiên bản Web/PWA — 07/12/2026 (đang chạy 1.0.22+23)
+
+- Đang chạy **1.0.22+23**, mã bản `32DF47F531F6D1505241F246`, người dùng duyệt deploy 07/12; chỉ Hosting, build `-DisableAutoSync`; không đụng Rules, Windows, Super Admin hay dữ liệu thật; chưa push. Khác 1.0.21 ở `offline-sw.js`: tệp trùng SHA-256 và module Firebase được chép từ cache cũ, chỉ tải tệp đổi (18 ca Node đạt).
+- Kiểm tra trang thật: 43/43 tệp khớp build, 14/14 đường dẫn mẫu `no-cache`. Edge ẩn giữ sẵn 1.0.21 mở **một lần** đã sang 1.0.22, worker chỉ tải manifest, `version.json`, `build.json` (mã Dart không đổi); giữ localStorage, mở offline được, cache cũ tự dọn, không lỗi trang. Khi mã Dart đổi, thử local tải khoảng 6,5 MB chưa nén thay vì 38 MB.
+- Quay lui: `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.21/firebase.json` (gói khớp 43/43 bản chạy trước đó); máy nhận bản quay lui ở lần mở kế tiếp.
+- Mạng chậm: F5 chờ tối đa khoảng 20 giây rồi mở bản cũ, tải xong mới hiện "Có phiên bản mới".
+
+Lịch sử đợt đầu (1.0.21+22):
 
 - Người dùng duyệt deploy Web ngày 07/12. Đã phát hành **1.0.21+22** lên https://vlxd-bay-hai.web.app lúc 17:05, chỉ Hosting, build `-DisableAutoSync`, mã bản `BFCF8520A0D3370E02580A10`. Mã app so với bản 1.0.20+21 chỉ thêm phần cập nhật phiên bản. Không đụng Rules, Windows, Super Admin; không đăng nhập hoặc ghi dữ liệu thật; chưa push.
 - Sau deploy: 43/43 tệp công khai khớp bản build; 14 đường dẫn mẫu đều `Cache-Control: no-cache`, wasm đúng `application/wasm`. Edge ẩn giữ sẵn PWA 1.0.20 đã lên 1.0.21, giữ localStorage, kiểm tra cập nhật báo mới nhất, mở offline được, cache cũ tự dọn, không lỗi trang.
 - Quay lui: gói `.qa/release-1.0.20/public` (39/39 tệp khớp bản đang chạy trước deploy), chạy `firebase deploy --only hosting --project vlxd-bay-hai --config .qa/release-1.0.20/firebase.json`. Worker 1.0.20 không `skipWaiting`, nên sau quay lui máy chỉ đổi khi đóng hết tab/PWA.
-- Chỉ tải tệp đã đổi (mã local, **CHƯA deploy**): bản 1.0.21+22 đang chạy tải lại toàn bộ khoảng 38 MB mỗi lần cập nhật. `offline-sw.js` nay chép tệp trùng SHA-256 và module Firebase từ cache cũ, bản chép sai nội dung thì tải lại. 18 ca Node đạt; Edge ẩn nâng từ gói 1.0.21 đang chạy sang bản giả lập kế tiếp chỉ tải 5 tệp, 6,5 MB (chưa nén), cache mới đúng 41/41 hash, mở offline được. Khi deploy: build lại với `-DisableAutoSync`, nâng phiên bản, chép `headers` mới nhất. Mạng chậm thì F5 vẫn chỉ chờ tối đa khoảng 20 giây rồi mở bản cũ và báo sau.
-
 - Nguyên nhân F5 vẫn thấy bản cũ: `web/offline-sw.js` trả `index.html` và tệp ứng dụng từ cache trước, không `skipWaiting`, nên bản mới chờ đến khi đóng hết tab/PWA; Ctrl+F5 bỏ qua Service Worker nên mới thấy. Ngoài ra chỉ kiểm tra khi load/focus, và `main.dart.js`, wasm, asset, đường dẫn sâu được Hosting cho cache 1 giờ.
 - Sửa: Service Worker tải đủ bản mới, đối chiếu SHA-256 rồi mới nhận quyền; trang đang mở giữ đúng tệp bản cũ; cache cũ chỉ xóa khi không còn trang dùng. `web/app-update.js` kiểm tra khi mở, F5, quay lại từ nền, có mạng lại và mỗi 30 phút; chỉ tự tải lại trước khi app khởi động (một lần cho mỗi bản). Khi app đang chạy chỉ hiện "Có phiên bản mới" (**Cập nhật ngay** / **Để sau**); không cập nhật khi đang lưu giao dịch, đang mở hộp thoại thì phải bấm lần hai. Cài đặt có phiên bản hiện tại và **Kiểm tra cập nhật**. Không đụng IndexedDB, localStorage, đăng nhập, Outbox.
 - Phiên bản tự động: `tools/build-web-offline.ps1` sinh `build.json` và hash từng tệp; mã bản đổi khi bất kỳ tệp hay Service Worker đổi. `firebase.json` đặt `Cache-Control: no-cache` cho mọi tệp.
