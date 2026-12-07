@@ -13,6 +13,8 @@ import { DATA_COLLECTIONS, emptyData, validateData, validateMeta, sameMeta, pars
 const fail=(status,code,message)=>{throw new ApiError(status,code,message);};
 const adminCollections=Object.freeze({plans:'superAdminControlPlans',operations:'superAdminControlOperations',backups:'superAdminControlBackups',jobs:'superAdminControlJobs',profilePlans:'superAdminProfilePlans',authPlans:'superAdminAuthPlans'});
 const immutable=new Set(['audit','stockMoves','notifications','requests','businessEntries']);
+const historyRef=['superAdminControlSystem','businessHistory'];
+const historyStores=['bay-hai','hai-soc'];
 const byteLength=s=>new TextEncoder().encode(s).byteLength;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype;
 function encode(x,depth=0){
@@ -42,7 +44,7 @@ function pathString(parts){return parts.map(x=>encodeURIComponent(validId(x))).j
 class RestTransactionEngine {
  #authorization; #mayWrite; #fetcher; #base;
  constructor({root,base,fetcher,authorization,mayWrite,isolated}) {
-  this.#authorization=authorization;this.#mayWrite=mayWrite;this.#fetcher=fetcher;this.#base=base;
+  this.#authorization=authorization;this.#mayWrite=mayWrite;this.#fetcher=(url,options)=>fetcher(url,options);this.#base=base;
   Object.defineProperties(this,{root:{value:root,enumerable:true},base:{value:base,enumerable:true},writable:{value:mayWrite,enumerable:true},isolated:{value:isolated,enumerable:true}});
  }
  #assertWrite(){if(!this.#mayWrite)fail(403,'PRODUCTION_WRITE_DISABLED','Chưa mở quyền ghi đặc quyền trên dữ liệu thật.');}
@@ -51,19 +53,127 @@ class RestTransactionEngine {
   if(!/^(?:\/[^?#]*|:[A-Za-z]+)$/.test(suffix)||suffix.includes('..')||suffix.includes('\\'))fail(400,'REST_PATH','Đường dẫn không hợp lệ.');
   if(!this.#mayWrite&&(body!==undefined&&!suffix.endsWith(':runQuery')&&suffix!==':batchGet'||body===undefined&&suffix.includes(':')))this.#assertWrite();
   let authorization;try{authorization=await this.#authorization();}catch(e){if(e instanceof ApiError)throw e;fail(503,'REST_AUTH_FAILED','Không xác thực được dịch vụ Firestore. Kiểm tra cấu hình IAM trên máy chủ.');}
-  let response;try{response=await this.#fetcher(this.#base+suffix,{method:body===undefined?'GET':'POST',headers:{Authorization:authorization,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(20000)});}catch(e){if(e instanceof ApiError)throw e;const timeout=e?.name==='TimeoutError'||e?.name==='AbortError';fail(timeout?504:502,timeout?'REST_TIMEOUT':'REST_NETWORK_FAILED','Không nhận được phản hồi Firestore. Nếu đang lưu, kiểm tra lịch sử trước khi thử lại.');}
-  if(response.status===404&&missing)return null;
-  if(!response.ok){let code='';try{code=(await response.json()).error?.status??'';}catch{}if(['ALREADY_EXISTS','FAILED_PRECONDITION','ABORTED'].includes(code)||[409,412].includes(response.status))fail(409,code==='ALREADY_EXISTS'?'EXISTS':conflict,'Dữ liệu vừa thay đổi hoặc mã đã tồn tại.');if(response.status===401||response.status===403)fail(503,'REST_IAM_DENIED','Dịch vụ máy chủ không có quyền Firestore cần thiết. Kiểm tra IAM; không phải mật khẩu người dùng.');if(response.status===429)fail(429,'REST_RATE_LIMIT','Firestore đang giới hạn yêu cầu. Nếu đang lưu, kiểm tra lịch sử trước khi thử lại.');fail(502,'REST_FAILED','Firestore trả về lỗi. Nếu đang lưu, kiểm tra lịch sử trước khi thử lại.');}
-  const reader=response.body?.getReader();if(!reader)fail(502,'REST_FAILED','Thiếu phản hồi Firebase.');let bytes=0,text='';const dec=new TextDecoder();try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>18*1024*1024){await reader.cancel();fail(413,'REST_LIMIT','Phản hồi quá lớn.');}text+=dec.decode(value,{stream:true});}text+=dec.decode();return JSON.parse(text);}catch(e){if(e instanceof ApiError)throw e;fail(502,'REST_FAILED','Phản hồi Firebase không hợp lệ.');}
+  const read=body===undefined||suffix.endsWith(':runQuery')||suffix===':batchGet';
+  const canRetry=read&&!body?.transaction;
+  const uncertain='Chưa xác nhận kết quả lưu. Kiểm tra lịch sử trước khi thử lại.';
+  const options={method:body===undefined?'GET':'POST',headers:{Authorization:authorization,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual'};
+  const pause=()=>new Promise(resolve=>setTimeout(resolve,250));
+  for(let attempt=0;;attempt++){
+   let response,text='';
+   const signal=AbortSignal.timeout(canRetry?10000:20000);
+   try{
+    response=await this.#fetcher(this.#base+suffix,{...options,signal});
+    const reader=response.body?.getReader();
+    if(response.ok&&!reader)fail(502,'REST_FAILED',read?'Thiếu phản hồi Firestore.':uncertain);
+    if(reader){
+     let bytes=0;const dec=new TextDecoder();
+     for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>18*1024*1024){await reader.cancel();fail(413,'REST_LIMIT','Phản hồi quá lớn.');}text+=dec.decode(value,{stream:true});}
+     text+=dec.decode();
+    }
+   }catch(e){
+    if(e instanceof ApiError)throw e;
+    if(canRetry&&attempt===0){await pause();continue;}
+    const timeout=signal.aborted||e?.name==='TimeoutError'||e?.name==='AbortError';
+    fail(timeout?504:502,timeout?'REST_TIMEOUT':'REST_NETWORK_FAILED',read?(timeout?'Đọc Firestore quá thời gian chờ.':'Mất kết nối khi đọc Firestore.'):uncertain);
+   }
+   if(response.status===404&&missing)return null;
+   if(!response.ok){
+    let code='';try{code=JSON.parse(text).error?.status??'';}catch{}
+    if(['ALREADY_EXISTS','FAILED_PRECONDITION','ABORTED'].includes(code)||[409,412].includes(response.status))fail(409,code==='ALREADY_EXISTS'?'EXISTS':conflict,'Dữ liệu vừa thay đổi hoặc mã đã tồn tại.');
+    if(response.status===401||response.status===403)fail(503,'REST_IAM_DENIED','Dịch vụ quản trị thiếu quyền Firestore.');
+    const transient=[429,500,502,503,504].includes(response.status);
+    if(canRetry&&transient&&attempt===0&&!response.headers.has('Retry-After')){await pause();continue;}
+    if(response.status===429)fail(429,'REST_RATE_LIMIT',read?'Firestore đang giới hạn lượt đọc.':uncertain);
+    fail(502,'REST_FAILED',read?'Firestore báo lỗi khi đọc dữ liệu.':uncertain);
+   }
+   try{return JSON.parse(text);}catch{fail(502,'REST_FAILED',read?'Phản hồi đọc Firestore không hợp lệ.':uncertain);}
+  }
  }
  async _get(parts){const d=await this._call('/'+pathString(parts),undefined,{missing:true});return d?requireDoc(d,this.name(parts)):null;}
- async _query(parent,collection,limit=2001,transaction){const body={structuredQuery:{from:[{collectionId:collection}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit},...(transaction?{transaction}:{})};const r=await this._call((parent.length?'/'+pathString(parent):'')+':runQuery',body);if(!Array.isArray(r)||r.some(x=>!x.document&&!x.readTime&&!x.done))fail(422,'INVALID_QUERY','Danh sách Firebase chưa đầy đủ.');const rows=r.filter(x=>x.document).map(x=>x.document);if(rows.length>=limit)fail(413,'SNAPSHOT_LIMIT','Danh sách vượt giới hạn an toàn; chưa thực hiện.');return rows.map(d=>requireDoc(d,this.name([...parent,collection,d.name.split('/').at(-1)])));}
+ async _runQuery(parent,collection,query,transaction){
+  const body={structuredQuery:{from:[{collectionId:collection}],...query},...(transaction?{transaction}:{})};
+  const result=await this._call((parent.length?'/'+pathString(parent):'')+':runQuery',body);
+  if(!Array.isArray(result)||result.some(row=>!row?.document&&!row?.readTime&&!row?.done))fail(422,'INVALID_QUERY','Danh sách Firestore chưa đầy đủ.');
+  const rows=result.filter(row=>row.document).map(({document})=>document);
+  if(rows.length>query.limit)fail(422,'INVALID_QUERY','Kết quả Firestore vượt giới hạn trang.');
+  return rows.map(doc=>requireDoc(doc,this.name([...parent,collection,String(doc.name??'').split('/').at(-1)])));
+ }
+ async _query(parent,collection,limit=2001,transaction){
+  const rows=[],orderBy=[{field:{fieldPath:'__name__'},direction:'ASCENDING'}];
+  while(rows.length<limit){
+   const last=rows.at(-1);
+   const pageLimit=Math.min(250,limit-rows.length);
+   const docs=await this._runQuery(parent,collection,{orderBy,limit:pageLimit,...(last?{startAt:{values:[{referenceValue:last.name}],before:false}}:{})},transaction);
+   if(last&&docs.some(doc=>doc.name===last.name))fail(422,'INVALID_QUERY','Các trang Firestore bị trùng.');
+   rows.push(...docs);
+   if(docs.length<pageLimit)return rows;
+  }
+  fail(413,'SNAPSHOT_LIMIT','Danh sách vượt giới hạn an toàn; chưa thực hiện.');
+ }
  async snapshots(stores){const out={};for(const store of stores){assertStore(store);const metaDoc=await this._get(['stores',store,'meta','state']),meta=recordMeta(metaDoc),data=emptyData();let size=0;for(const collection of DATA_COLLECTIONS){const docs=await this._query(['stores',store],collection);for(const d of docs){const v=decodeFields(d.fields).value,id=d.name.split('/').at(-1);if(!plain(v)||v.id!==id)fail(422,'ENVELOPE_ID','Bản ghi không đúng mã nội bộ.');size+=byteLength(JSON.stringify(v));if(size>8*1024*1024)fail(413,'SNAPSHOT_LIMIT','Dữ liệu vượt 8 MB.');data[collection].push(v);}}const end=await this._get(['stores',store,'meta','state']);if(!sameMeta(meta,recordMeta(end))||(metaDoc?.updateTime??null)!==(end?.updateTime??null))fail(409,'STALE_READ','Dữ liệu thay đổi trong lúc đọc.');validateData(data);out[store]={meta,data};}return out;}
  _ref(kind,id){if(!Object.hasOwn(adminCollections,kind))throw Error('Unknown admin collection');return [adminCollections[kind],validId(id)];}
  _write(parts,value,precondition,stamp=false){return {update:{name:this.name(parts),fields:encodeFields(value)},currentDocument:precondition,...(stamp?{updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]}:{})};}
  _blobWrites(kind,id,value,precondition){const ref=this._ref(kind,id),parts=chunksOf(value),manifest={at:value.at??new Date().toISOString(),sha256:hash(value),chunks:parts.length,summary:{at:value.at??null,summary:value.summary??null,cursor:value.cursor??null,status:value.status??null,stores:value.stores?Object.keys(value.stores):null}};const writes=[this._write(ref,manifest,precondition)];for(let i=0;i<parts.length;i++)writes.push(this._write([...ref,'chunks',String(i)],{text:parts[i]},precondition.exists===false?{exists:false}:{exists: true}));return writes;}
  async get(kind,id){const ref=this._ref(kind,id),doc=await this._get(ref);if(!doc)return null;const m=decodeFields(doc.fields);if(kind==='operations')return m;if(!Number.isInteger(m.chunks)||m.chunks<1||m.chunks>100)fail(422,'ADMIN_MANIFEST','Bản lưu thiếu thông tin.');const refs=Array.from({length:m.chunks},(_,i)=>[...ref,'chunks',String(i)]);const rows=await this._batchGet(refs);const pieces=refs.map(p=>rows.get(this.name(p)));if(pieces.some(p=>!p))fail(422,'ADMIN_MANIFEST','Bản lưu thiếu phần dữ liệu.');const s=pieces.map(p=>decodeFields(p.fields).text);if(s.some(x=>typeof x!=='string'))fail(422,'ADMIN_MANIFEST','Bản lưu không hợp lệ.');let v;try{v=JSON.parse(s.join(''));}catch{fail(422,'ADMIN_MANIFEST','Bản lưu không đọc được.');}if(hash(v)!==m.sha256)fail(422,'ADMIN_CHECKSUM','Mã kiểm tra bản lưu không khớp.');return v;}
- async list(kind){if(!Object.hasOwn(adminCollections,kind))throw Error('Unknown admin collection');const docs=await this._query([],adminCollections[kind],501);const rows=docs.map(d=>{const v=decodeFields(d.fields);return kind==='operations'?v:{id:d.name.split('/').at(-1),...v.summary};});if(kind==='jobs')return Promise.all(rows.map(r=>this.get(kind,r.id)));return rows.sort((a,b)=>String(b.at).localeCompare(String(a.at)));}
+ _summary(kind,doc){
+  const value=decodeFields(doc.fields),id=doc.name.split('/').at(-1);
+  return kind==='operations'?value:{...value.summary,id,at:value.summary?.at??value.at,sha256:value.sha256};
+ }
+ async list(kind){
+  if(!Object.hasOwn(adminCollections,kind))throw Error('Unknown admin collection');
+  const docs=await this._query([],adminCollections[kind],501);
+  const rows=docs.map(doc=>this._summary(kind,doc)).sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+  if(kind!=='jobs')return rows;
+  const jobs=[];for(const row of rows)jobs.push(await this.get(kind,row.id));return jobs;
+ }
+ async _page(parent,collection,field,{limit,after,where}){
+  const orderBy=[field,'__name__'].map(fieldPath=>({field:{fieldPath},direction:'DESCENDING'}));
+  const query={orderBy,limit:limit+1,...(where?{where}: {})};
+  if(after){
+   const doc=await this._get([...parent,collection,after]);
+   if(!doc?.fields?.[field])fail(409,'STALE_PAGE','Mốc trang đã thay đổi. Tải lại từ đầu.');
+   query.startAt={values:[doc.fields[field],{referenceValue:doc.name}],before:false};
+  }
+  const docs=await this._runQuery(parent,collection,query);
+  const rows=docs.slice(0,limit);
+  return {rows,next:docs.length>limit?rows.at(-1).name.split('/').at(-1):null};
+ }
+ async listPage(kind,options){
+  if(!['operations','backups','jobs'].includes(kind))throw Error('Unknown paged collection');
+  const page=await this._page([],adminCollections[kind],'at',options);
+  return {...page,rows:page.rows.map(doc=>this._summary(kind,doc))};
+ }
+ async businessHistory(store,{archived,...options}){
+  assertStore(store);
+  const doc=await this._get(historyRef),boundary=doc?decodeFields(doc.fields):null;
+  const cutoff=boundary?.revisions?.[store];
+  if(boundary&&(!Number.isSafeInteger(cutoff)||cutoff<0||!Number.isFinite(Date.parse(boundary.at))))fail(422,'HISTORY_INVALID','Mốc lưu trữ lịch sử không hợp lệ.');
+  if(archived&&!boundary)return {rows:[],next:null,archivedAt:null};
+  const where=boundary?{fieldFilter:{field:{fieldPath:'revision'},op:archived?'LESS_THAN_OR_EQUAL':'GREATER_THAN',value:{integerValue:String(cutoff)}}}:undefined;
+  const page=await this._page(['stores',store],'audit','revision',{...options,where});
+  return {...page,rows:page.rows.map(doc=>{
+   const {value}=decodeFields(doc.fields);
+   if(!plain(value)||value.id!==doc.name.split('/').at(-1))fail(422,'ENVELOPE_ID','Bản ghi lịch sử không hợp lệ.');
+   return value;
+  }),archivedAt:boundary?.at??null};
+ }
+ async archiveBusinessHistory(actor){
+  this.#assertWrite();if(!this.isolated)requireProductionRelease();
+  const tx=await this._call(':beginTransaction',{options:{readWrite:{}}});
+  if(typeof tx.transaction!=='string'||!tx.transaction)fail(502,'REST_FAILED','Không mở được giao dịch lưu trữ.');
+  let committed=false;
+  try{
+   const refs=historyStores.map(store=>['stores',store,'meta','state']);
+   const read=await this._batchGet([historyRef,...refs,...(this.isolated?[]:[rolloutRef])],tx.transaction);
+   const doc=ref=>read.get(this.name(ref));
+   if(!this.isolated)requireRollout(doc(rolloutRef)?decodeFields(doc(rolloutRef).fields):null);
+   const existing=doc(historyRef);
+   if(existing)fail(409,'HISTORY_ALREADY_ARCHIVED','Lịch sử đã có mốc lưu trữ.');
+   const value={at:new Date().toISOString(),actor:actor.uid,revisions:Object.fromEntries(refs.map(ref=>[ref[1],recordMeta(doc(ref)).revision]))};
+   await this._call(':commit',{transaction:tx.transaction,writes:[this._write(historyRef,value,{exists:false},true)]});
+   committed=true;return value;
+  }finally{if(!committed)await this._call(':rollback',{transaction:tx.transaction}).catch(()=>{});}
+ }
  async headHash(){const d=await this._get(['superAdminControlSystem','head']);return d?decodeFields(d.fields).recordHash??null:null;}
  async put(kind,id,value){
   this.#assertWrite();if(kind==='operations')throw Error('Operations can only be written by commit');
@@ -219,5 +329,5 @@ function createIamEngine(secret,{fetcher=fetch,clock=()=>Date.now(),cryptoImpl=c
   catch{fail(503,'AUTH_CREDENTIAL','Chưa cấu hình tài khoản dịch vụ Firebase Auth riêng.');}
  }
  const engine=new RestTransactionEngine({root,base:`https://firestore.googleapis.com/v1/${root}`,fetcher,authorization:async()=>`Bearer ${await token()}`,mayWrite:writable,isolated:false});
- return Object.freeze({writable,isolated:false,snapshots:engine.snapshots.bind(engine),get:engine.get.bind(engine),list:engine.list.bind(engine),headHash:engine.headHash.bind(engine),put:engine.put.bind(engine),commit:engine.commit.bind(engine),...(writable?{profileAdapter:engine.profileAdapter(authLookup?createAuthDirectory({token:authToken,fetcher}):null),...(authLifecycle?{authLifecycle:new AuthLifecycle({store:engine.authLifecycleStore(),auth:restIdentity({token:authToken,apiKey,fetcher,clock}),allowDelete:false})}:{})}: {})});
+ return Object.freeze({writable,isolated:false,snapshots:engine.snapshots.bind(engine),get:engine.get.bind(engine),list:engine.list.bind(engine),listPage:engine.listPage.bind(engine),businessHistory:engine.businessHistory.bind(engine),archiveBusinessHistory:engine.archiveBusinessHistory.bind(engine),headHash:engine.headHash.bind(engine),put:engine.put.bind(engine),commit:engine.commit.bind(engine),...(writable?{profileAdapter:engine.profileAdapter(authLookup?createAuthDirectory({token:authToken,fetcher}):null),...(authLifecycle?{authLifecycle:new AuthLifecycle({store:engine.authLifecycleStore(),auth:restIdentity({token:authToken,apiKey,fetcher,clock}),allowDelete:false})}:{})}: {})});
 }

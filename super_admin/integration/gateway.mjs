@@ -61,7 +61,12 @@ function sharedGateway({backend,authenticate,calculate,origin,authBase,apiKey,re
  if(kind==='supplier-return-estimate'&&p.length===2)return reply(await ops.supplierReturnEstimate(url.searchParams.get('store'),url.searchParams.get('bill'),Number(url.searchParams.get('quantity')),actor));
  if(kind==='related'&&p.length===3)return reply(await ops.related(assertStore(url.searchParams.get('store')),assertId(p[2])));
  if(kind==='doctor'&&p.length===2)return reply(await ops.doctor(assertStore(url.searchParams.get('store')),actor));
- if(['plans','operations','backups','jobs'].includes(kind)&&[2,3].includes(p.length)){const value=p.length===2?await backend.list(kind):await backend.get(kind,assertId(p[2]));if(!value)error(404,'NOT_FOUND','Không tìm thấy bản lưu.');return reply(value);}
+ if(kind==='business-history'&&p.length===2)return reply(await backend.businessHistory(assertStore(url.searchParams.get('store')),{...pageOptions(url.searchParams),archived:url.searchParams.get('archived')==='1'}));
+ if(['plans','operations','backups','jobs'].includes(kind)&&[2,3].includes(p.length)){
+  if(p.length===2&&kind!=='plans'&&url.searchParams.has('limit'))return reply(await backend.listPage(kind,pageOptions(url.searchParams)));
+  const value=p.length===2?await backend.list(kind):await backend.get(kind,assertId(p[2]));
+  if(!value)error(404,'NOT_FOUND','Không tìm thấy bản lưu.');return reply(value);
+ }
  }
  if(method==='POST'){
  const now=Math.floor(Date.now()/1000);if(!Number.isInteger(actor.authTime)||actor.authTime<now-300||actor.authTime>now+30)error(403,'REAUTH_REQUIRED','Đăng nhập lại trước khi lưu.');
@@ -75,6 +80,7 @@ function sharedGateway({backend,authenticate,calculate,origin,authBase,apiKey,re
  if(kind==='catalog-import'&&p.length===3&&p[2]==='preview')return reply(await ops.previewImport(b,actor));
  if(kind==='undo'&&p.length===3)return reply(await ops.undo(assertId(p[2]),actor,b.reason));
  if(kind==='backups'&&p.length===2)return reply(await ops.backup(b.stores,actor));
+ if(kind==='business-history'&&p.length===3&&p[2]==='archive'){consent();return reply(await backend.archiveBusinessHistory(actor));}
  if(kind==='backups'&&p.length===3&&p[2]==='import')return reply(await ops.importBackup(b.backup,actor));
  if(kind==='restore'&&p.length===2)return reply(await ops.restore(b,actor));
  if(kind==='copy'&&p.length===3&&p[2]==='preview')return reply(await ops.previewCopy(b));

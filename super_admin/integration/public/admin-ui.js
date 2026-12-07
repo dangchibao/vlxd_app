@@ -281,30 +281,46 @@ export function adminUI({ state, $, node, button, card, api, run, selectedStore,
     form.addEventListener('submit', event => { event.preventDefault(); run(async () => { if(!validReason(reason.element.value))throw Error('Nhập lý do ít nhất 4 từ.');const version=++editVersion;preview.replaceChildren(); submit.disabled=true;try { const plan=await api('admin/preview',{store,commands:[{type:type.value,id:id.element.value.trim(),reason:reason.element.value,args:editor.read()}]}); if(version===editVersion&&preview.isConnected)presentPlan(preview,plan); }finally{submit.disabled=false;} }); });
     panel.append(form);if(request===state.request&&target.isConnected)target.append(panel, preview);
   }
+  async function listCards(panel, path, render, empty, request=state.request) {
+    const rows=node('div'), more=button('Xem thêm',()=>loadMore());panel.append(rows,more);
+    let after=null, count=0;
+    async function loadMore(){
+      more.disabled=true;
+      try{
+        const query=new URLSearchParams({limit:'20'});if(after)query.set('after',after);
+        const page=await api(path+(path.includes('?')?'&':'?')+query);
+        if(request!==state.request)return;
+        for(const row of page.rows){rows.append(render(row));count++;}
+        if(!count)rows.append(node('p',empty,'muted'));
+        after=page.next;more.hidden=!after;
+        return page;
+      }finally{more.disabled=false;}
+    }
+    return loadMore();
+  }
   async function journal() {
-    const request=state.request; const rows = await api('admin/operations'); if(request!==state.request)return; const panel = card('Nhật ký quản trị và hoàn tác', 'Chỉ hoàn tác nếu dữ liệu liên quan chưa thay đổi. Khoản thu được điều chỉnh bằng chứng từ, không xóa lịch sử.');
-    for (const row of rows) {
+    const request=state.request; const panel = card('Nhật ký quản trị và hoàn tác', 'Chỉ hoàn tác nếu dữ liệu liên quan chưa thay đổi. Khoản thu được điều chỉnh bằng chứng từ, không xóa lịch sử.');
+    await listCards(panel,'admin/operations',row=>{
       const item = card(plainText(row.summary).replace(/(?:backup|bản sao lưu) [0-9a-f-]{36}/gi,'bản sao lưu'), formatValue('at',row.at)), preview = node('div'), reason = input('Lý do hoàn tác');
-      if(row.transfer || row.summary?.startsWith('Chuyển kho ')){item.append(node('p','Để chuyển lại hàng, tạo phiếu chuyển ngược từ lô nhận còn có thể chuyển.'),button('Mở chuyển hàng',()=>{state.page='transfer';return load();}),button('Xem bản lưu',async()=>showDetail('Chi tiết phiếu chuyển',{receipt:row,backup:await api(`admin/plans/${row.id}`)})));panel.append(item);continue;}
+      if(row.transfer || row.summary?.startsWith('Chuyển kho ')){item.append(node('p','Để chuyển lại hàng, tạo phiếu chuyển ngược từ lô nhận còn có thể chuyển.'),button('Mở chuyển hàng',()=>{state.page='transfer';return load();}),button('Xem bản lưu',async()=>showDetail('Chi tiết phiếu chuyển',{receipt:row,backup:await api(`admin/plans/${row.id}`)})));return item;}
       if (row.jobId) {
         item.append(node('p', 'Đây là một lần sao chép danh mục. Hoàn tác tại trang tiến độ sao chép để giữ đúng thứ tự.', 'muted'), button('Xem chi tiết bản lưu', async () => showDetail('Chi tiết lần sửa đổi', { receipt: row, backup: await api(`admin/plans/${row.id}`) })), button('Mở tiến độ sao chép', () => { state.page = 'jobs'; return load(); }));
-        panel.append(item); continue;
+        return item;
       }
       item.append(button('Xem chi tiết bản lưu', async () => showDetail('Chi tiết lần sửa đổi', { receipt: row, backup: await api(`admin/plans/${row.id}`) })), button('Tải bản trước/sau', async () => download(await api(`admin/plans/${row.id}`), `operation-${row.id}.json`)), reason.wrap,
-        button('Xem trước hoàn tác', async () => presentPlan(preview, await api(`admin/undo/${row.id}`, { reason: reason.element.value }))), preview); panel.append(item);
-    }
-    if (!rows.length) panel.append(node('p', 'Chưa có thao tác quản trị.')); $('content').append(panel);
+        button('Xem trước hoàn tác', async () => presentPlan(preview, await api(`admin/undo/${row.id}`, { reason: reason.element.value }))), preview); return item;
+    },'Chưa có thao tác quản trị.',request);
+    if(request===state.request)$('content').append(panel);
   }
   async function backups() {
-    const request=state.request;const panel=card('Sao lưu và khôi phục dữ liệu thử','Bản sao dữ liệu được kiểm tra tính toàn vẹn. Không gồm tài khoản đăng nhập, quyền cửa hàng, ảnh lưu bên ngoài hoặc dữ liệu chưa đồng bộ trên thiết bị. Không ghi đè bản sao cũ lên giao dịch mới.');
+    const request=state.request;const panel=card('Sao lưu và khôi phục','Bản sao dữ liệu được kiểm tra tính toàn vẹn. Không gồm tài khoản đăng nhập, quyền cửa hàng, ảnh lưu bên ngoài hoặc dữ liệu chưa đồng bộ trên thiết bị. Không ghi đè bản sao cũ lên giao dịch mới.');
     if(state.config.automaticBackup){const daily=card('Sao lưu tự động trên máy','Mỗi ngày khi server dữ liệu thử đang chạy; giữ tối đa 14 bản, không tự xóa bản cũ. Không sao lưu khi máy tắt.');const data=await api('admin/daily-backups');if(request!==state.request)return;const statuses={saved:'Đã tạo bản sao hôm nay',exists:'Đã có bản sao hôm nay',empty:'Chưa có dữ liệu thử đã lưu',full:'Đã đủ 14 bản — hãy lưu trữ bản cũ ngoài thư mục tự động',error:'Chưa sao lưu được — kiểm tra dung lượng và quyền ghi'};daily.append(node('p',statuses[data.last?.status]??'Đang kiểm tra sao lưu.'));for(const file of data.files)daily.append(button('Tải bản sao ngày '+file.slice(10,20),async()=>download(await api('admin/daily-backups/'+encodeURIComponent(file)),file)));panel.append(daily);}
     const create=async stores=>{const backup=await api('admin/backups',{stores});download(backup,`backup-${backup.id}.json`);await load();};
     panel.append(button('Sao lưu hai cửa hàng',()=>create(Object.keys(state.config.stores))));
     if(state.store!=='all')panel.append(button(`Sao lưu riêng ${state.config.stores[state.store]}`,()=>create([selectedStore()])));
     const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','Nhập backup JSON');
     file.addEventListener('change',()=>run(async()=>{if(!file.files[0])return;if(file.files[0].size>8*1024*1024)throw new Error('Backup quá 8 MiB; cần chia nhỏ.');await api('admin/backups/import',{backup:JSON.parse(await file.files[0].text())});await load();}));const fileLabel=node('label','Nhập bản sao lưu để kiểm tra');fileLabel.append(file);panel.append(fileLabel);
-    const rows=await api('admin/backups');if(request!==state.request)return;
-    for(const row of rows){
+    await listCards(panel,'admin/backups',row=>{
       const item=card('Bản sao lưu',`${formatValue('at',row.at)} · ${(row.stores??[]).map(store=>state.config.stores[store]??store).join(' / ')}`),reason=input('Lý do phục hồi'),preview=node('div'),selection=node('div'),chosen=new Set();let backupData=null,selectionEpoch=0;
       const scope=document.createElement('select');scope.setAttribute('aria-label','Phạm vi phục hồi');for(const [value,text] of [['','Chọn phạm vi'],['all','Toàn bộ cửa hàng'],['selected','Chọn lọc bản ghi']]){const option=node('option',text);option.value=value;scope.append(option);}const scopeLabel=node('label','Phạm vi phục hồi');scopeLabel.append(scope);
       const collection=document.createElement('select');collection.setAttribute('aria-label','Loại dữ liệu phục hồi');for(const [value,text] of [['','Chọn loại dữ liệu'],...Object.entries({...state.config.collections}).filter(([k])=>!['audit','requests'].includes(k))]){const option=node('option',text);option.value=value;collection.append(option);}const collectionLabel=node('label','Loại dữ liệu chọn lọc');collectionLabel.append(collection);
@@ -313,14 +329,24 @@ export function adminUI({ state, $, node, button, card, api, run, selectedStore,
       const updateSelection=async()=>{const current=++selectionEpoch;chosen.clear();invalidate();selection.replaceChildren();collectionLabel.hidden=scope.value!=='selected';selection.hidden=scope.value!=='selected';if(scope.value!=='selected'){collection.value='';return;}if(!store.value||!collection.value)return;selection.append(node('p','Đang đọc bản sao lưu…'));backupData??=await api(`admin/backups/${row.id}`);if(current!==selectionEpoch||request!==state.request)return;const list=backupData.stores?.[store.value]?.data?.[collection.value];if(!Array.isArray(list))throw Error('Bản sao không có dữ liệu này.');const search=document.createElement('input');search.type='search';search.placeholder='Tìm tên hoặc mã hàng/hóa đơn';const box=node('div',undefined,'checks restore-list'),counter=node('p','','muted');const render=()=>{box.replaceChildren();const q=search.value.toLocaleLowerCase('vi');const found=list.filter(v=>`${rowTitle(v)} ${v.code??''} ${v.id??''}`.toLocaleLowerCase('vi').includes(q));for(const value of found.slice(0,200)){const label=node('label'),check=document.createElement('input');check.type='checkbox';check.checked=chosen.has(value.id);check.onchange=()=>{if(check.checked&&chosen.size>=180){check.checked=false;return;}check.checked?chosen.add(value.id):chosen.delete(value.id);counter.textContent=`Đã chọn ${chosen.size} / tối đa 180 bản ghi`;invalidate();};label.append(check,node('span',`${rowTitle(value)}${value.code?' · '+value.code:''}`));box.append(label);}counter.textContent=`Đã chọn ${chosen.size} / tối đa 180 · hiển thị ${Math.min(found.length,200)} / ${found.length}`;};search.oninput=render;selection.replaceChildren(search,counter,box);render();};
       scope.addEventListener('change',()=>run(updateSelection));store.addEventListener('change',()=>run(updateSelection));collection.addEventListener('change',()=>run(updateSelection));reason.element.addEventListener('input',invalidate);collectionLabel.hidden=selection.hidden=true;
       const form=node('div',undefined,'field-grid');form.append(storeLabel,scopeLabel,collectionLabel,reason.wrap);const apply=button('Xem trước phục hồi',async()=>{const current=++version;preview.replaceChildren();if(!store.value||!scope.value)throw Error('Chọn rõ cửa hàng đích và phạm vi phục hồi.');const ids=[...chosen];if(scope.value==='selected'&&(!collection.value||!ids.length))throw Error('Chọn ít nhất một bản ghi từ bản sao.');apply.disabled=true;try{const plan=await api('admin/restore',{backupId:row.id,store:store.value,reason:reason.element.value,...(scope.value==='selected'?{collection:collection.value,ids}:{})});if(current===version&&preview.isConnected)presentPlan(preview,plan);}finally{apply.disabled=false;}});apply.classList.add('primary');
-      item.append(button('Tải bản sao lưu',async()=>download(await api(`admin/backups/${row.id}`),`backup-${row.id}.json`)),form,selection,apply,preview);const technical=node('details',undefined,'technical');technical.append(node('summary','Mã bản sao và đối chiếu'),node('p',`${row.id} · ${row.sha256??''}`));item.append(technical);panel.append(item);
-    }
-    if(!rows.length)panel.append(node('p','Chưa có bản sao lưu. Tạo bản sao trước khi điều chỉnh dữ liệu.','muted'));if(request===state.request)$('content').append(panel);
+      item.append(button('Tải bản sao lưu',async()=>download(await api(`admin/backups/${row.id}`),`backup-${row.id}.json`)),form,selection,apply,preview);const technical=node('details',undefined,'technical');technical.append(node('summary','Mã bản sao và đối chiếu'),node('p',`${row.id} · ${row.sha256??''}`));item.append(technical);return item;
+    },'Chưa có bản sao lưu.',request);
+    if(request===state.request)$('content').append(panel);
   }
   async function jobs() {
     const request=state.request; const panel = card('Tiến độ sao chép', 'Có thể tiếp tục sau khi tải lại trang. Không chuyển tồn hoặc hóa đơn. Có thể hoàn tác lần lượt từ nhóm cuối nếu cửa hàng nhận chưa có thay đổi mới.');
-    for (const row of await api('admin/jobs')) {
-      const job = await api(`admin/jobs/${row.id}`), item = card(`${state.config.stores[job.source]} → ${state.config.stores[job.target]}`, `${({ready:'Đang chờ',done:'Hoàn tất',rolledback:'Đã hoàn tác'})[job.status]??job.status} · ${job.cursor}/${job.ids.length} sản phẩm`);
+    await listCards(panel,'admin/jobs',row=>{
+      const entry=card('Lần sao chép',formatValue('at',row.at));
+      const open=button('Mở lần sao chép',async()=>{
+       open.disabled=true;
+       try{const job=await api(`admin/jobs/${row.id}`);if(request===state.request&&entry.isConnected)entry.replaceChildren(renderJob(job));}
+       finally{open.disabled=false;}
+      });
+      entry.append(open);return entry;
+    },'Chưa có lần sao chép nào.',request);
+    if(request===state.request)$('content').append(panel);
+    function renderJob(job){
+      const item = card(`${state.config.stores[job.source]} → ${state.config.stores[job.target]}`, `${({ready:'Đang chờ',done:'Hoàn tất',rolledback:'Đã hoàn tác'})[job.status]??job.status} · ${job.cursor}/${job.ids.length} sản phẩm`);
       item.append(button('Chi tiết kỹ thuật của lần sao chép', () => showDetail('Chi tiết lần sao chép', job)));
       const progress=node('progress');progress.max=job.ids.length;progress.value=job.cursor;progress.setAttribute('aria-label','Tiến độ sao chép');const checkpoint=node('p',`${job.cursor} / ${job.ids.length} sản phẩm đã xử lý`,'muted');item.append(progress,checkpoint);
       if (job.status === 'ready') {
@@ -330,10 +356,10 @@ export function adminUI({ state, $, node, button, card, api, run, selectedStore,
       }
       if ((job.operationIds?.length ?? 0) > 0 && job.status !== 'rolledback') {
         const reason = input('Lý do hoàn tác lần sao chép'); const check=document.createElement('input');check.type='checkbox';const ack=node('label',undefined,'check-confirm');ack.append(check,node('span','Tôi đồng ý hoàn tác nhóm đã chọn.'));item.append(reason.wrap,ack, button('Hoàn tác nhóm cuối', async () => { if(!check.checked)throw Error('Hãy tích xác nhận.');if (!validReason(reason.element.value)) throw new Error('Cần lý do ít nhất 4 từ.'); await api(`admin/jobs/${job.id}/rollback`, { reason: reason.element.value, index: job.rollbackIndex ?? job.operationIds.length - 1, accepted:true }); await load(); }));
-      } panel.append(item);
-    } if(request===state.request)$('content').append(panel);
+      } return item;
+    }
   }
-  function messageDone(text) { $('banner').textContent = text + ' Dữ liệu thử; dữ liệu thật không bị thay đổi.'; }
+  function messageDone(text) { $('banner').textContent = text; }
   function copyControl(panel, selection, confirmationStage) {
     if (!writable()) return;
     const reason=input('Lý do sao chép');const confirmation=document.createElement('input');confirmation.type='checkbox';const agree=node('label',undefined,'check-confirm');agree.append(confirmation,node('span','Tôi đồng ý với kết quả xem trước và muốn bắt đầu sao chép.'));
@@ -351,17 +377,44 @@ export function adminUI({ state, $, node, button, card, api, run, selectedStore,
       finally{busy=false;confirmationStage?.lock(false);if(!job){reason.element.disabled=confirmation.disabled=false;submit.disabled=!confirmation.checked;}}
     });submit.classList.add('primary');submit.disabled=true;confirmation.onchange=()=>submit.disabled=busy||!confirmation.checked;panel.append(reason.wrap,agree,submit,progress);
   }
+  async function businessHistory(){
+    const request=state.request,store=selectedStore();
+    const panel=card('Lịch sử nghiệp vụ',state.config.stores[store]), controls=node('div',undefined,'actions'), content=node('div');
+    panel.append(controls,content);
+    async function show(archived){
+      const current=node('div');
+      const initial=await listCards(current,`admin/business-history?store=${encodeURIComponent(store)}&archived=${Number(archived)}`,row=>{
+        const item=card(plainText(row.action),formatValue('at',row.at));
+        if(row.detail)item.append(node('p',plainText(row.detail)));
+        return item;
+      },archived?'Chưa có hoạt động lưu trữ.':'Chưa có hoạt động nào',request);
+      if(request!==state.request||!initial)return;
+      content.replaceChildren(current);
+      const action=button(initial.archivedAt?(archived?'Xem hoạt động mới':'Xem lịch sử đã lưu trữ'):'Làm mới lịch sử hai cửa hàng',async()=>{
+        action.disabled=true;
+        try{
+          if(initial.archivedAt)await show(!archived);
+          else if(confirm('Cất lịch sử hiện có của Bảy Hải và Hai Sóc vào mục lưu trữ?')){
+            await api('admin/business-history/archive',{accepted:true});
+            if(request===state.request)await show(false);
+          }
+        }finally{action.disabled=false;}
+      });
+      controls.replaceChildren(action);
+    }
+    await show(false);if(request===state.request)$('content').append(panel);
+  }
   async function doctor() {
     const request=state.request;const result = await api(`admin/doctor?store=${selectedStore()}`);if(request!==state.request)return;const panel = card('Kiểm tra dữ liệu', result.scope);
     if(!Array.isArray(result.issues))throw new Error('Kết quả kiểm tra chưa hợp lệ. Không thể xác nhận dữ liệu.');
-    panel.append(node('p',result.issues.length?`${result.issues.length} vấn đề cần đối chiếu`:'Không phát hiện vấn đề trong phạm vi đã kiểm tra.',result.issues.length?'error':'muted'));
+    panel.append(node('p',result.issues.length?`${result.issues.length} vấn đề cần đối chiếu`:result.empty?'Chưa có dữ liệu nghiệp vụ.':'Không phát hiện vấn đề trong phạm vi đã kiểm tra.',result.issues.length?'error':'muted'));
     const groups=new Map();for(const issue of result.issues){if(!groups.has(issue.collection))groups.set(issue.collection,[]);groups.get(issue.collection).push(issue);}
     const store=selectedStore();for(const [collection,issues] of groups){const group=node('details',undefined,'technical');group.open=true;group.append(node('summary',`${entityNames[collection]??'Hệ thống'} · ${issues.length} vấn đề`));for(const issue of issues){const item=node('div',undefined,'issue-row');item.append(node('p',plainText(issue.message)));if(['products','orders','customers','deliveries'].includes(collection))item.append(button('Xem bản ghi',()=>openRecord(store,collection,issue.id,request)));const d=node('details',undefined,'technical');d.append(node('summary','Mã bản ghi kỹ thuật'),node('p',issue.id));item.append(d);group.append(item);}panel.append(group);}
     if(state.config.commands?.['doctor.reservations'])panel.append(button('Xem trước điều chỉnh số lượng đang giữ', () => openCommand('doctor.reservations', store, {}))); $('content').append(panel);
   }
   return { rowActions, copyControl, openCommand, presentPlan, render: async page => {
     if (!writable()) return false;
-    const renderers = { commands, journal, backup: backups, jobs, doctor };
+    const renderers = { commands, journal, backup: backups, jobs, doctor, audit: businessHistory };
     if (!renderers[page]) return false; await renderers[page](); return true;
   } };
 }

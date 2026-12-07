@@ -2,6 +2,12 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
+## Super Admin sửa REST 502 và lưu trữ lịch sử — 07/12/2026
+
+- Runtime Cloudflare local tái hiện `Illegal invocation` khi lớp REST đặc quyền gọi `this.#fetcher(...)`; phiên bản Pages đang chạy chứa cách gọi này. API danh mục dùng lời gọi `fetcher(...)` độc lập. Bản sửa gọi đúng ngữ cảnh, phân biệt lỗi mạng/hết thời gian/quyền/lỗi Firestore và thử lại tối đa một lần cho lượt đọc an toàn. Ba danh sách quản trị hỗ trợ tải thêm, chi tiết sao chép chỉ tải khi mở.
+- Lịch sử nghiệp vụ có mốc lưu trữ một lần cho hai cửa hàng. Chỉ ghi mốc chung trong bộ điều khiển khi quản trị viên xác nhận thao tác. Chứng từ audit, lịch sử quản trị, bản hoàn tác và bản sao lưu giữ tại chỗ. Kiểm tra chỉ đọc 43 bản audit Bảy Hải và 294 bản Hai Sóc đều có revision hợp lệ trong phạm vi kho.
+- 17 test API/Cloudflare và 3 test Firebase Emulator đạt, gồm cửa hàng trống/có dữ liệu, phân trang, lưu trữ rồi hoàn tác và chuyển kho hai chiều. Edge chạy bốn trang và luồng lịch sử với API mẫu, Cloudflare bundle local dựng thành công. Chưa deploy, chưa đặt mốc lịch sử trên dữ liệu thật.
+
 ## Super Admin chuyển hàng giữa hai cửa hàng — 07/12/2026
 
 - Bản UI local: tự chọn lô duy nhất, giải thích trường hợp thiếu lô/hết khả dụng, tính tồn lô còn lại khi nhập và có nút **Chuyển hết**. Tách lựa chọn hàng nhận bằng radio và kiểm tra mã mới kể cả khi trùng hàng đã ẩn. Chẩn đoán chỉ đọc ghi nhận danh mục Bảy Hải chưa có sản phẩm, 62 sản phẩm đang hoạt động ở Hai Sóc chưa có lô trong bản ghi. App không tự tạo lô để bù dữ liệu thiếu. Đạt 12 ca nghiệp vụ, 2 ca Emulator, 13 ca đọc dữ liệu/API và Edge mẫu ở 390/1440 px. Chưa phát hành bản UI này.

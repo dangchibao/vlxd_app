@@ -329,7 +329,8 @@ export class Operations {
     for (const request of snapshot.data.requests) if (!snapshot.data.orders.some(row => row.id === request.orderId)) issues.push({ collection: 'requests', id: request.id, message: 'Request đã dùng nhưng thiếu chứng từ; giữ index chống retry trùng, cần đối chiếu backup.' });
     try { await this.calculate(snapshot.data, [], actor.uid, randomUUID()); }
     catch (error) { issues.push({ collection: 'domain', id: store, message: error instanceof ApiError ? error.message : 'Không chạy được bộ kiểm tra nghiệp vụ. Chưa thể xác nhận toàn bộ dữ liệu.' }); }
-    return { meta: snapshot.meta, issues, scope: 'Kiểm tra dữ liệu nghiệp vụ đã tải của cửa hàng; không bao gồm hàng đợi trên thiết bị offline.' };
+    const empty = ['products','orders','customers','deliveries','payroll','stockMoves','requests','businessEntries'].every(key=>!snapshot.data[key].length);
+    return { meta: snapshot.meta, issues, empty, scope: 'Kiểm tra dữ liệu nghiệp vụ đã tải của cửa hàng; không bao gồm hàng đợi trên thiết bị offline.' };
   }
   async overview(store, actor) {
     const snapshot = (await this.backend.snapshots([assertStore(store)]))[store];

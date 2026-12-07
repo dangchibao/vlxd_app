@@ -6,11 +6,17 @@ test('compiled business engine through Web API and actual REST emulator: amend i
  assert.equal(process.env.GCLOUD_PROJECT,EMULATOR_PROJECT);for(const k of ['FIRESTORE_EMULATOR_HOST','FIREBASE_AUTH_EMULATOR_HOST'])assert.match(process.env[k]??'',/^127\.0\.0\.1:\d+$/);
  const adapter=await emulatorAdapter({...process.env,SUPER_ADMIN_UIDS:'unified-test-a,unified-test-b'});t.after(async()=>{await adapter.backend.db.terminate();await adapter.app.delete();});const db=adapter.backend.db,auth=adapter.app.auth();
  for(const store of ['bay-hai','hai-soc'])assert.equal((await db.doc(`stores/${store}/meta/state`).get()).exists,false,'Use a fresh empty test emulator.');
- const batch=db.batch();for(const [store,snapshot] of Object.entries(seedStores())){batch.create(db.doc(`stores/${store}/meta/state`),snapshot.meta);for(const [coll,rows] of Object.entries(snapshot.data))if(Array.isArray(rows))for(const value of rows)batch.create(db.doc(`stores/${store}/${coll}/${value.id}`),{value,revision:1});}await batch.commit();
+ const seed=async store=>{const snapshot=seedStores()[store],batch=db.batch();batch.create(db.doc(`stores/${store}/meta/state`),snapshot.meta);for(const [coll,rows] of Object.entries(snapshot.data))if(Array.isArray(rows))for(const value of rows)batch.create(db.doc(`stores/${store}/${coll}/${value.id}`),{value,revision:1});await batch.commit();};
+ await seed('hai-soc');
  const sign=async uid=>{const email=uid+'@example.test',password='Synthetic-test-only-2026';await auth.createUser({uid,email,password});const r=await fetch(`${adapter.authBase}/v1/accounts:signInWithPassword?key=fake`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});assert.equal(r.status,200);return(await r.json()).idToken;};
  const a=await sign('unified-test-a'),b=await sign('unified-test-b'),ordinary=await sign('unified-test-other');const backend=new PrivilegedRestSandbox({host:process.env.FIRESTORE_EMULATOR_HOST}),calculate=await loadCalculator(),origin='http://127.0.0.1:8798';const gateway=createGateway({backend,authenticate:adapter.authenticate,calculate,origin,authBase:adapter.authBase,apiKey:'fake',profileAdapter:adapter.profileAdmin});
  const req=async(path,body,token=a)=>gateway(new Request(origin+'/api/'+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})}));const result=async(r,status=200)=>{const x=await r.json();assert.equal(r.status,status,JSON.stringify(x).slice(0,500));return x;};
  await result(await req('session',undefined,b));assert.equal((await req('session',undefined,ordinary)).status,403);
+ const empty=await result(await req('admin/doctor?store=bay-hai'));
+ assert.equal(empty.empty,true);assert.deepEqual(empty.issues,[]);
+ assert.equal((await result(await req('admin/doctor?store=hai-soc'))).empty,false);
+ for(const path of ['admin/operations','admin/backups','admin/jobs'])assert.deepEqual(await result(await req(path+'?limit=1')),{rows:[],next:null});
+ await seed('bay-hai');
  // Existing sandbox identity can receive store permissions. The other store stays untouched.
  const profilePayload={store:'bay-hai',email:'unified-test-other@example.test',displayName:'Nhân viên thử nghiệm',role:'sales',active:true,reason:'Cấp quyền nhân viên thử nghiệm'};
  const profile=await result(await req('admin/profiles/preview',profilePayload));
@@ -269,5 +275,37 @@ test('compiled business engine through Web API and actual REST emulator: amend i
      assert(newMoves.every(row=>row.otherProductId===counterpart));
      assert.equal(after[store].meta.adminEpoch,before[store].meta.adminEpoch+2);
    }
+ });
+ await t.test('paginate admin lists and archive business history without deleting records',async()=>{
+   for(const route of ['operations','backups','jobs']){
+     const first=await result(await req(`admin/${route}?limit=1`));
+     assert.equal(first.rows.length,1);assert.equal(first.next,first.rows[0].id);
+     const next=await result(await req(`admin/${route}?limit=1&after=${first.next}`));
+     assert.equal(next.rows.length,1);assert.notEqual(next.rows[0].id,first.next);
+     assert.equal((await result(await req(`admin/${route}/${first.next}`))).id,first.next);
+   }
+   const bay='bay-hai',hai='hai-soc',stores=[bay,hai],reason='Thử lưu trữ lịch sử nghiệp vụ';
+   const makeProduct=store=>post('admin/preview',{store,commands:[{type:'product.save',id:'HISTORY-SAMPLE',reason,args:{name:'Hàng mẫu lưu trữ',unit:'m²',price:10000}}]});
+   const apply=plan=>post(`admin/plans/${plan.id}/apply`,{digest:plan.digest,accepted:true});
+   const old=await makeProduct(bay);await apply(old);
+   const history=async(store,archived=0)=>result(await req(`admin/business-history?store=${store}&archived=${archived}&limit=1`));
+   const before=await backend.snapshots(stores);
+   assert.equal((await req('admin/business-history/archive',{accepted:false})).status,400);
+   assert.equal((await req('admin/business-history/archive',{accepted:true},ordinary)).status,403);
+   const marker=await post('admin/business-history/archive',{accepted:true});
+   assert.deepEqual(marker.revisions,Object.fromEntries(stores.map(s=>[s,before[s].meta.revision])));
+   await post('admin/business-history/archive',{accepted:true},409);
+   assert.deepEqual(await backend.snapshots(stores),before);
+   for(const store of stores){
+     assert.deepEqual(await history(store),{rows:[],next:null,archivedAt:marker.at});
+     const archive=await history(store,1);assert.equal(archive.rows.length,1);assert(archive.next);
+     const next=await result(await req(`admin/business-history?store=${store}&archived=1&limit=1&after=${archive.next}`));
+     assert.equal(next.rows.length,1);assert.notEqual(next.rows[0].id,archive.next);
+   }
+   assert.equal((await result(await req(`admin/backups/${backup.id}`))).sha256,backup.sha256);
+   const undoOld=await post(`admin/undo/${old.id}`,{reason});await apply(undoOld);
+   const newInHai=await makeProduct(hai);await apply(newInHai);
+   assert.equal((await history(bay)).rows[0].target,undoOld.id);
+   assert.equal((await history(hai)).rows[0].target,newInHai.id);
  });
 });
