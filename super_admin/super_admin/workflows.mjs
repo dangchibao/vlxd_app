@@ -6,41 +6,73 @@ export function reasonText(reason){if(!validReason(reason))fail('Nhập lý do �
 const active=p=>p?.active!==false&&!p?.deleted&&!p?.archivedFromLists;
 const qty=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000000;
 const price=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
-export function transferInputs(snapshots,{source,target,productId,lotId,quantity,reason},id){
+export function transferInputs(snapshots,{source,target,productId,destinationProductId,newCode,confirmConversion,lotId,quantity,reason},id){
  assertStore(source);assertStore(target);assertId(productId);assertId(lotId);reason=reasonText(reason);
  if(source===target||!qty(quantity)||quantity===0)fail('Chọn hai cửa hàng khác nhau và số lượng chuyển lớn hơn 0.');
  const src=snapshots[source].data.products.find(p=>p.id===productId);
  if(!src||!active(src)||!Array.isArray(src.lots)||typeof src.code!=='string'||!src.code.trim())fail('Hàng nguồn không còn hoạt động hoặc không hợp lệ.');
- const sameCode=p=>typeof p.code==='string'&&p.code.trim().toLowerCase()===src.code.trim().toLowerCase();
- const targets=snapshots[target].data.products.filter(sameCode);
- if(targets.length!==1||snapshots[source].data.products.filter(sameCode).length!==1)fail('Mã hàng chưa có hoặc bị trùng. Hãy đối chiếu/sao chép danh mục trước.');
- const dst=targets[0];
- if(!active(dst)||!Array.isArray(dst.lots)||!src.unit||!Number.isSafeInteger(src.ratio)||src.ratio<0||src.unit!==dst.unit||src.ratio!==dst.ratio||(src.secondaryUnit??'')!==(dst.secondaryUnit??''))fail('Hàng đích đang ẩn/ngừng bán hoặc khác đơn vị và quy đổi.');
+ const products=snapshots[target].data.products;
+ if ((destinationProductId!=null)===(newCode!=null)) fail('Chọn hàng nhận hoặc nhập mã hàng mới.');
+ let dst, create;
+ if(newCode!=null){
+   if(typeof newCode!=='string'||!newCode.trim()||newCode.length>40||!/^[\p{L}\p{N} ._-]+$/u.test(newCode)||products.some(p=>p.code?.trim().toLowerCase()===newCode.trim().toLowerCase()))fail('Mã hàng mới không hợp lệ hoặc đã có tại kho nhận.');
+   const fields=['name','size','unit','secondaryUnit','ratio','price','minimum','note','images'];
+   create={type:'product.save',id:`product-${id}`,args:{...Object.fromEntries(fields.filter(k=>src[k]!=null).map(k=>[k,src[k]])),code:newCode.trim(),supplier:''},reason};
+   dst={...create.args,id:create.id,lots:[]};
+ } else {
+   assertId(destinationProductId);
+   dst=products.find(p=>p.id===destinationProductId);
+ }
+ if(!dst||!active(dst)||!Array.isArray(dst.lots)||!src.unit||!dst.unit)fail('Hàng nhận không còn hoạt động hoặc thiếu đơn vị.');
  const matches=src.lots.filter(l=>l.id===lotId),lot=matches[0];
  if(matches.length!==1||!qty(lot.area)||!qty(lot.reserved)||lot.area-lot.reserved<quantity||!price(lot.cost))fail('Lô nguồn thiếu tồn có thể chuyển, đang giữ hàng hoặc chưa rõ giá vốn.');
+ const available=src.lots.reduce((sum,row)=>sum+row.area-row.reserved,0);
+ if(!Number.isSafeInteger(available)||available<quantity)fail('Tổng tồn khả dụng của hàng gửi không đủ.');
+ let receivedQuantity=quantity, receivedCost=lot.cost;
+ if(src.unit!==dst.unit){
+   const factors=[];
+   if(src.secondaryUnit===dst.unit&&qty(src.ratio)&&src.ratio>0)factors.push([10000n,BigInt(src.ratio)]);
+   if(dst.secondaryUnit===src.unit&&qty(dst.ratio)&&dst.ratio>0)factors.push([BigInt(dst.ratio),10000n]);
+   const [n,d]=factors[0]??[];
+   if(!n||factors.some(([a,b])=>a*d!==n*b))fail('Hai đơn vị chưa có quy đổi hợp lệ và nhất quán.');
+   if(confirmConversion!==true)fail('Xác nhận dùng quy đổi đơn vị đã khai báo trên hàng hóa.');
+   const area=BigInt(quantity)*n,cost=BigInt(lot.cost)*d;
+   if(area%d||cost%n)fail('Số lượng hoặc giá vốn sau quy đổi cần làm tròn. Chọn số lượng hoặc hàng nhận khác.');
+   receivedQuantity=Number(area/d);receivedCost=Number(cost/n);
+   if(!qty(receivedQuantity)||!price(receivedCost))fail('Số lượng hoặc giá vốn quy đổi vượt giới hạn.');
+ }
  const destinationLotId=`transfer-${id}`;
  if(dst.lots.some(l=>l.id===destinationLotId))fail('Mã lô chuyển đã tồn tại.');
+ const receipts=snapshots[source].data.stockMoves.filter(m=>m.type==='Nhập kho'&&m.lot===lotId&&m.productId===productId);
+ const origin=lot.transferOrigin??{store:source,productId,lotId,date:lot.date??null,
+   receiptId:receipts.length===1?receipts[0].id:null,supplierId:receipts.length===1?(receipts[0].supplierId??null):null,
+   supplierName:receipts.length===1?(receipts[0].supplierName??null):null,cost:lot.cost,unit:src.unit};
  const date=new Date().toISOString();
  return {source,target,productId,destinationProductId:dst.id,lotId,destinationLotId,quantity,cost:lot.cost,unit:src.unit,name:src.name,code:src.code,reason,
-  commands:{[source]:[{type:'lot.correct',id:src.id,args:{lotId,area:lot.area-quantity},reason:`Chuyển kho đi: ${reason}`.slice(0,1000)}],[target]:[{type:'stock.receive',id:dst.id,args:{lotId:destinationLotId,area:quantity,cost:lot.cost,date},reason:`Nhận chuyển kho: ${reason}`.slice(0,1000)}]}};
+  receivedQuantity,receivedCost,destinationUnit:dst.unit,destinationCode:dst.code,destinationName:dst.name,origin,createsProduct:!!create,
+  commands:{[source]:[{type:'lot.correct',id:src.id,args:{lotId,area:lot.area-quantity},reason:`Chuyển kho đi: ${reason}`.slice(0,1000)}],[target]:[...(create?[create]:[]),{type:'stock.receive',id:dst.id,args:{lotId:destinationLotId,area:receivedQuantity,cost:receivedCost,date},reason:`Nhận chuyển kho: ${reason}`.slice(0,1000)}]}};
 }
 // Refuse a domain result that changes anything besides the two intended products,
 // audit and stock movements. This also checks exact conservation of quantity.
 export function verifyTransferResult(before,after,t,store){
  const source=store===t.source,pid=source?t.productId:t.destinationProductId;
- for(const key of ['orders','customers','deliveries','payroll','requests','notifications'])if(hash(before[key])!==hash(after[key]))fail('Điều chuyển không được thay đổi chứng từ, khách hàng hoặc công nợ.');
+ for(const key of ['orders','customers','deliveries','payroll','requests','notifications','businessEntries'])if(hash(before[key])!==hash(after[key]))fail('Điều chuyển không được thay đổi chứng từ, khách hàng hoặc công nợ.');
  const a=before.products.find(p=>p.id===pid),b=after.products.find(p=>p.id===pid);
- if(!a||!b||hash(before.products.filter(p=>p.id!==pid))!==hash(after.products.filter(p=>p.id!==pid)))fail('Điều chuyển tác động hàng ngoài phạm vi.');
- const {lots:al,...ap}=a,{lots:bl,...bp}=b;
- if(hash(ap)!==hash(bp))fail('Điều chuyển không được đổi thông tin danh mục.');
+ const creating=!source&&t.createsProduct;
+ if((creating?!!a:!a)||!b||hash(before.products.filter(p=>p.id!==pid))!==hash(after.products.filter(p=>p.id!==pid)))fail('Điều chuyển tác động hàng ngoài phạm vi.');
+ const {lots:al,...ap}=a??{lots:[]},{lots:bl,...bp}=b;
+ if(creating ? b.code!==t.destinationCode||b.unit!==t.destinationUnit||b.name!==t.destinationName||b.supplier : hash(ap)!==hash(bp))fail('Điều chuyển không được đổi thông tin danh mục.');
  if(source){const expected=al.map(l=>l.id===t.lotId?{...l,area:l.area-t.quantity}:l);if(hash(expected)!==hash(bl))fail('Số lượng/lô nguồn sau chuyển không đúng.');}
- else {const lot=bl.find(l=>l.id===t.destinationLotId);if(!lot||lot.area!==t.quantity||lot.initialArea!==t.quantity||lot.reserved!==0||lot.cost!==t.cost||hash(bl.filter(l=>l.id!==t.destinationLotId))!==hash(al))fail('Lô nhận không đúng số lượng hoặc giá vốn.');}
+ else {const lot=bl.find(l=>l.id===t.destinationLotId);if(!lot||lot.area!==t.receivedQuantity||lot.initialArea!==t.receivedQuantity||lot.reserved!==0||lot.cost!==t.receivedCost||hash(bl.filter(l=>l.id!==t.destinationLotId))!==hash(al))fail('Lô nhận không đúng số lượng hoặc giá vốn.');lot.transferOrigin=t.origin;}
  for(const key of ['stockMoves','audit']){const byId=new Map(after[key].map(r=>[r.id,r]));if(before[key].some(r=>hash(r)!==hash(byId.get(r.id)??null)))fail('Không được ghi đè lịch sử.');}
  const newMoves=after.stockMoves.filter(m=>!before.stockMoves.some(old=>old.id===m.id));
- if(newMoves.length!==1||newMoves[0].productId!==pid||newMoves[0].lot!==(source?t.lotId:t.destinationLotId)||newMoves[0].area!==(source?-t.quantity:t.quantity)||newMoves[0].cost!==t.cost)fail('Phiếu nhập/xuất chuyển kho không khớp.');
+ if(newMoves.length!==1||newMoves[0].productId!==pid||newMoves[0].lot!==(source?t.lotId:t.destinationLotId)||newMoves[0].area!==(source?-t.quantity:t.receivedQuantity)||newMoves[0].cost!==(source?t.cost:t.receivedCost))fail('Phiếu nhập/xuất chuyển kho không khớp.');
  // The domain records these as lot correction / receipt; classify the new
  // movement explicitly so transfers are never counted as purchases.
  newMoves[0].type=source?'Chuyển kho đi':'Nhận chuyển kho';newMoves[0].transferId=t.destinationLotId;newMoves[0].otherStore=source?t.target:t.source;
+ newMoves[0].otherProductId=source?t.destinationProductId:t.productId;
+ newMoves[0].otherProductCode=source?t.destinationCode:t.code;
+ newMoves[0].otherLotId=source?t.destinationLotId:t.lotId;
 }
 export function catalogImportCommands(data,rows,mode,reason,makeId){
  reason=reasonText(reason);if(!['create','update','both'].includes(mode)||!Array.isArray(rows)||!rows.length||rows.length>25)fail('Chọn cách nhập và từ 1 đến 25 dòng hàng.');

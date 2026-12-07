@@ -1,3 +1,4 @@
+import {photoSource} from './unit-edit.js';
 import {scanRows,rowTitle,formatValue,isRetired,makeCsv,normalizeSearch} from './friendly-ui.js';
 import {scaledQuantity} from './form-ui.js';
 import {importColumns,importRows,salesReport,managementReport,ledgerLabels,supplierBillBalances,supplierReceiptGroups} from './business-ui.js';
@@ -151,12 +152,107 @@ export function workflowUI({state,$,node,button,card,api,run,load,admin,openReco
   };
   const render=()=>{const q=search.e.value.trim().toLocaleLowerCase('vi');const groups=data.groups.filter(g=>(g.name||'Chưa gán nhà cung cấp').toLocaleLowerCase('vi').includes(q));list.replaceChildren(table(['Nhà cung cấp','Số hàng','Thao tác'],groups.map(g=>[g.name||'Chưa gán nhà cung cấp',g.rows.length,button('Chi tiết / chỉnh sửa',()=>edit(g))])));if(!groups.length)list.append(node('p','Không tìm thấy nhà cung cấp.'));};search.e.addEventListener('input',render);render();
  }
- async function transfer(request){const panel=card('Chuyển hàng giữa hai cửa hàng','Chuyển số lượng thực tế từ một lô. Hàng đích phải có cùng mã và đơn vị; nếu chưa có, dùng Sao chép hàng hóa trước. Không phát sinh tiền mua, doanh thu hoặc công nợ.');$('content').append(panel);
-  if(!valid()){panel.append(node('p','Chức năng chỉ dùng được trong môi trường thử.','muted'));return;}
-  const source=choose('Cửa hàng gửi',Object.entries(state.config.stores)),target=choose('Cửa hàng nhận',Object.entries(state.config.stores));source.select.value=state.store==='all'?'bay-hai':state.store;target.select.value=source.select.value==='bay-hai'?'hai-soc':'bay-hai';const product=choose('Chọn hàng hóa',[['','Chọn hàng']]),lot=choose('Chọn lô xuất',[['','Chọn lô']]),qty=input('Số lượng chuyển'),reason=input('Lý do chuyển hàng'),info=node('p','','summary-line'),out=node('div'),form=node('div',undefined,'field-grid');form.append(source.wrap,target.wrap,product.wrap,lot.wrap,qty.wrap,reason.wrap);panel.append(form,info);let epoch=0,version=0,rows=[];const invalidate=()=>{version++;out.replaceChildren();};
-  const renderLots=()=>{invalidate();lot.select.replaceChildren();const p=rows.find(r=>r.id===product.select.value)?.value;const blank=node('option','Chọn lô');blank.value='';lot.select.append(blank);for(const [i,l] of (p?.lots??[]).entries()){if(!Number.isSafeInteger(l.area)||!Number.isSafeInteger(l.reserved)||l.area<=l.reserved)continue;const o=node('option',`Lô ${l.lotNumber??i+1} · còn ${formatValue('area',l.area-l.reserved)} ${p.unit} · giá vốn ${money(l.cost)}`);o.value=l.id;lot.select.append(o);}info.textContent=p?`${p.name} · ${p.unit}`:'';};
-  const refresh=async()=>{const k=++epoch;invalidate();rows=[];product.select.replaceChildren();lot.select.replaceChildren();info.textContent='Đang tải danh mục…';target.select.value=source.select.value==='bay-hai'?'hai-soc':'bay-hai';const result=await scanRows(api,source.select.value,'products',{alive:()=>k===epoch&&request===state.request,max:2000});if(!result)return;if(result.truncated)throw Error('Danh mục vượt giới hạn tải. Hãy sử dụng dữ liệu thử nhỏ hơn.');rows=result.rows.filter(r=>!isRetired(r.value));const blank=node('option','Chọn hàng hóa');blank.value='';product.select.append(blank);for(const r of rows){const o=node('option',`${r.value.code} · ${r.value.name}`);o.value=r.id;product.select.append(o);}renderLots();};
-  source.select.onchange=()=>run(refresh);target.select.onchange=invalidate;product.select.onchange=renderLots;for(const e of [lot.select,qty.e,reason.e]){e.addEventListener('input',invalidate);e.addEventListener('change',invalidate);}const review=button('Xem trước phiếu chuyển',async()=>{const v=++version;out.replaceChildren();review.disabled=true;try{if(!product.select.value||!lot.select.value)throw Error('Chọn hàng và lô xuất.');const plan=await api('admin/transfer/preview',{source:source.select.value,target:target.select.value,productId:product.select.value,lotId:lot.select.value,quantity:scaledQuantity(qty.e.value),reason:reason.e.value});if(v!==version||request!==state.request)return;const summary=card('Thông tin phiếu chuyển',`${storeName(plan.transfer.source)} → ${storeName(plan.transfer.target)}`);summary.append(node('strong',`${plan.transfer.name} · ${formatValue('area',plan.transfer.quantity)} ${plan.transfer.unit}`),node('p',`Giá vốn giữ nguyên: ${money(plan.transfer.cost)} / ${plan.transfer.unit}`));const details=node('div');out.append(summary,details);admin.presentPlan(details,plan);}finally{review.disabled=false;}});review.classList.add('primary');panel.append(review,out);await refresh();}
+ async function transfer(request) {
+  const panel=card('Chuyển hàng giữa hai cửa hàng','Chọn lô gửi và hàng nhận, rồi xem trước phiếu chuyển.');
+  $('content').append(panel);
+  if(!valid()){panel.append(node('p','Chức năng đang khóa.','muted'));return;}
+  const stores=Object.entries(state.config.stores);
+  const source=choose('Cửa hàng gửi',stores);
+  source.select.value=state.store==='all'?'bay-hai':state.store;
+  const other=()=>source.select.value==='bay-hai'?'hai-soc':'bay-hai';
+  const target=node('p'), product=choose('Hàng gửi',[['','Chọn hàng']]), lot=choose('Lô xuất',[['','Chọn lô']]);
+  const search=input('Tìm hàng nhận theo tên, mã, quy cách'), qty=input('Số lượng gửi'), reason=input('Lý do chuyển hàng');
+  const newCode=input('Mã hàng mới ở cửa hàng nhận'), picked=node('p'), results=node('div'), out=node('div');
+  newCode.wrap.hidden=true;
+  const checkbox=label=>{const el=document.createElement('input'),wrap=node('label',undefined,'check-confirm');el.type='checkbox';wrap.append(el,node('span',label));return {el,wrap};};
+  const conversion=checkbox('Xác nhận dùng quy đổi đã khai báo'), remember=checkbox('Ghi nhớ cặp hàng trên trình duyệt này');
+  const form=node('div',undefined,'field-grid');
+  form.append(source.wrap,product.wrap,lot.wrap,qty.wrap,reason.wrap);
+  panel.append(form,target,search.wrap,results,picked,newCode.wrap,conversion.wrap,remember.wrap);
+  const newProduct=Symbol();
+  let sources=[], destinations=[], selected='', version=0, epoch=0;
+  const invalidate=()=>{version++;out.replaceChildren();};
+  const option=(value,label)=>{const o=node('option',label);o.value=value;return o;};
+  const from=()=>sources.find(row=>row.id===product.select.value)?.value;
+  const terms=text=>normalizeSearch(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const descriptor=p=>[p.code,p.name,p.brand,p.size,p.unit,p.secondaryUnit,p.supplier,p.note].join(' ');
+  const available=p=>(p?.lots??[]).reduce((sum,l)=>sum+((l.area??0)-(l.reserved??0)),0);
+  const linkKey='vlxd.transfer.links.v1:'+location.origin;
+  function links(){try{return JSON.parse(localStorage.getItem(linkKey))??[];}catch{return [];}}
+  function saveLink(left,right,remove=false,store=source.select.value){
+   const [bay,hai]=store==='bay-hai'?[left,right]:[right,left];
+   const list=links().filter(([b,h])=>store==='bay-hai' ? b!==bay && (remove||h!==hai) : h!==hai && (remove||b!==bay));
+   if(!remove)list.push([bay,hai]);
+   try{localStorage.setItem(linkKey,JSON.stringify(list));}catch{picked.textContent='Không lưu được gợi ý trên trình duyệt.';}
+  }
+  function pick(id){
+   selected=id;conversion.el.checked=false;invalidate();
+   const row=destinations.find(r=>r.id===id)?.value;
+   conversion.wrap.hidden=!row||row.unit===from()?.unit;
+   newCode.wrap.hidden=id!==newProduct;
+   picked.textContent=row?`Hàng nhận đã chọn · ${row.code} · ${row.name}`:id===newProduct?'Sao chép danh mục và nhập lô mới':'Chưa chọn hàng nhận';
+   if(id===newProduct)newCode.e.value=from()?.code??'';
+  }
+  function suggest(){
+   results.replaceChildren();
+   const p=from();if(!p)return;
+   const remembered=links().find(entry=>entry[source.select.value==='bay-hai'?0:1]===p.id);
+   const linked=remembered?.[source.select.value==='bay-hai'?1:0];
+   const query=terms(search.e.value), words=new Set(terms([p.name,p.brand,p.size,p.unit,p.secondaryUnit].join(' ')));
+   const matches=destinations.filter(({value})=>query.every(word=>normalizeSearch(descriptor(value)).includes(word)));
+   const ranked=matches.map(row=>({row,score:(row.id===linked?10000:0)+terms(descriptor(row.value)).filter(word=>words.has(word)).length}));
+   ranked.sort((a,b)=>b.score-a.score);
+   for(const {row:{id,value}} of ranked.slice(0,10)){
+    const action=button(`${id===linked?'Đã liên kết · ':''}${value.code} · ${value.name}`,()=>pick(id));
+    const photo=photoSource(value.images?.[0]);
+    if(photo){
+     const image=document.createElement('img');image.src=photo;image.alt='';image.width=36;image.height=36;action.prepend(image);
+    }
+    const item=node('div');item.append(action,node('small',` ${value.size??''} · ${value.unit??'—'} · ${money(value.price)} · khả dụng ${formatValue('area',available(value))}`));results.append(item);
+   }
+   if(ranked.length>10)results.append(node('p','Nhập thêm từ khóa để thu hẹp kết quả.','muted'));
+   if(linked)results.append(button('Hủy liên kết đã nhớ',()=>{saveLink(p.id,linked,true);pick('');suggest();}));
+   results.append(button('Sao chép thành hàng mới',()=>pick(newProduct)));
+  }
+  function sourceProductChanged(){
+   const p=from();lot.select.replaceChildren(option('','Chọn lô'));
+   for(const [i,l] of (p?.lots??[]).entries())if(l.area>l.reserved)lot.select.append(option(l.id,`Lô ${l.lotNumber??i+1} · khả dụng ${formatValue('area',l.area-l.reserved)} ${p.unit} · giá vốn ${money(l.cost)}`));
+   search.e.value='';remember.el.checked=false;pick('');suggest();
+  }
+  async function refresh(){
+   const n=++epoch, alive=()=>n===epoch&&request===state.request;
+   sources=[];destinations=[];product.select.replaceChildren(option('','Đang tải…'));sourceProductChanged();
+   target.textContent='Cửa hàng nhận · '+storeName(other());
+   const [a,b]=await Promise.all([source.select.value,other()].map(store=>scanRows(api,store,'products',{alive,max:2000})));
+   if(!alive()||!a||!b)return;
+   if(a.truncated||b.truncated)throw Error('Danh mục chưa tải đầy đủ.');
+   sources=a.rows.filter(r=>!isRetired(r.value));destinations=b.rows.filter(r=>!isRetired(r.value));
+   product.select.replaceChildren(option('','Chọn hàng'),...sources.map(r=>option(r.id,`${r.value.code} · ${r.value.name}`)));
+  }
+  source.select.onchange=()=>run(refresh);product.select.onchange=sourceProductChanged;search.e.oninput=suggest;
+  for(const e of [lot.select,qty.e,reason.e,newCode.e,conversion.el,remember.el])e.addEventListener('input',invalidate);
+  const review=button('Xem trước phiếu chuyển',async()=>{
+   if(!from()||!lot.select.value||!selected)throw Error('Chọn hàng gửi, lô xuất và hàng nhận.');
+   invalidate();const v=version;review.disabled=true;
+   const save=remember.el.checked;
+   try {
+    const plan=await api('admin/transfer/preview',{source:source.select.value,target:other(),productId:from().id,
+     ...(selected===newProduct?{newCode:newCode.e.value}:{destinationProductId:selected}),confirmConversion:conversion.el.checked,
+     lotId:lot.select.value,quantity:scaledQuantity(qty.e.value),reason:reason.e.value});
+    if(v!==version||request!==state.request)return;
+    const t=plan.transfer, summary=card('Dự kiến chuyển hàng',`${storeName(t.source)} → ${storeName(t.target)}`);
+    for(const [store,id,code,amount,unit] of [[t.source,t.productId,t.code,t.quantity,t.unit],[t.target,t.destinationProductId,t.destinationCode,t.receivedQuantity,t.destinationUnit]]){
+     const change=plan.changes.find(c=>c.store===store&&c.collection==='products'&&c.id===id);
+     const stock=p=>(p?.lots??[]).reduce((sum,l)=>sum+l.area,0);
+     summary.append(node('p',`${storeName(store)} · ${code} · ${formatValue('area',amount)} ${unit} · tồn ${formatValue('area',stock(change.before))} → ${formatValue('area',stock(change.after))}`));
+    }
+    if(t.unit!==t.destinationUnit)summary.append(node('p',`Giá vốn quy đổi · ${money(t.receivedCost)} / ${t.destinationUnit}`));
+    const details=node('div');out.append(summary,details);
+    admin.presentPlan(details,plan,()=>{if(save)saveLink(t.productId,t.destinationProductId,false,t.source);});
+   }finally{review.disabled=false;}
+  });
+  review.classList.add('primary');panel.append(review,out);await refresh();
+ }
  async function importPage(request){const panel=card('Nhập danh mục từ Excel','Tải mẫu CSV, mở bằng Excel và lưu lại dưới dạng CSV UTF-8. Mỗi lần tối đa 25 hàng; chỉ nhập thông tin danh mục, không nhập tồn kho hoặc giá vốn.');$('content').append(panel);if(!valid()){panel.append(node('p','Chỉ dùng trên dữ liệu thử.'));return;}const store=choose('Cửa hàng cần nhập',Object.entries(state.config.stores)),mode=choose('Cách nhập',[['create','Chỉ thêm hàng mới'],['update','Chỉ sửa hàng đã có'],['both','Thêm mới và sửa hàng đã có']]),reason=input('Lý do nhập danh mục'),file=input('Chọn tệp CSV','file'),out=node('div'),preview=node('div');store.select.value=state.store==='all'?'bay-hai':state.store;file.e.accept='.csv,text/csv';let rows=null,epoch=0,version=0;const invalidate=()=>{version++;preview.replaceChildren();};panel.append(button('Tải mẫu Excel (CSV)',()=>download('mau-nhap-hang.csv',makeCsv(importColumns.map(x=>x[1]),[['MA-HANG-MOI','Tên hàng','60×60','m²','thùng','1,44','120000','Nhà cung cấp','10','Ghi chú']]))));const form=node('div',undefined,'field-grid');form.append(store.wrap,mode.wrap,reason.wrap,file.wrap);panel.append(form,out);for(const e of [store.select,mode.select,reason.e])e.addEventListener('input',invalidate);file.e.onchange=()=>run(async()=>{const current=++epoch;rows=null;invalidate();out.replaceChildren();const f=file.e.files[0];if(!f)return;if(f.size>500000)throw Error('Tệp vượt giới hạn 500 KB.');const result=importRows(await f.text());if(current!==epoch||request!==state.request)return;rows=result;out.append(node('p',`Đã đọc ${rows.length} hàng. Chưa thay đổi dữ liệu.`),table(['Mã hàng','Tên hàng','Đơn vị','Giá bán'],rows.map(r=>[r.code,r.name,r.unit,money(r.price)])));});const review=button('Xem trước nhập hàng',async()=>{if(!rows)throw Error('Chọn tệp CSV hợp lệ trước.');const v=++version;preview.replaceChildren();review.disabled=true;try{const plan=await api('admin/catalog-import/preview',{store:store.select.value,mode:mode.select.value,reason:reason.e.value,rows});if(v===version&&request===state.request)admin.presentPlan(preview,plan);}finally{review.disabled=false;}});review.classList.add('primary');panel.append(review,preview);}
  async function reports(request){const panel=card('Báo cáo bán hàng theo ngày','Tổng giá trị đơn hiện có trạng thái Đã bán, theo ngày bán (giờ Việt Nam). Không phải doanh thu thuế hoặc tổng thu tiền trong kỳ; đơn đã hủy/thay thế không cộng vào.');$('content').append(panel);const from=input('Từ ngày','date'),to=input('Đến ngày','date'),out=node('div');const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date());from.e.value=today.slice(0,7)+'-01';to.e.value=today;const form=node('div',undefined,'field-grid');form.append(from.wrap,to.wrap);let version=0;for(const e of [from.e,to.e])e.onchange=()=>{version++;out.replaceChildren();};const review=button('Xem báo cáo',async()=>{const v=++version;out.replaceChildren(node('p','Đang tải chứng từ…'));review.disabled=true;try{const stores=state.store==='all'?Object.keys(state.config.stores):[state.store],results=[];for(const store of stores){const data=await scanRows(api,store,'orders',{alive:()=>request===state.request&&v===version,max:2000});if(!data)return;const report=salesReport(data.rows,from.e.value,to.e.value);results.push({store,report,truncated:data.truncated});}if(v!==version||request!==state.request)return;out.replaceChildren();for(const {store,report:r,truncated} of results){const section=card(storeName(store),`${r.sold} đơn đã bán · ${r.held} đơn giữ hàng · ${r.other} chứng từ khác`);section.append(node('strong',truncated||r.total===null?'Tổng chưa xác định đầy đủ':money(r.total),'report-total'));if(truncated||r.unknownDates||r.unknownAmounts)section.append(node('p','Có chứng từ ngoài giới hạn hoặc thiếu ngày/số tiền. Không dùng tổng này để quyết toán.','error'));section.append(button('Xuất danh sách chứng từ CSV',()=>download(`bao-cao-${store}.csv`,makeCsv(['Ngày','Khách','Trạng thái','Tổng đơn'],r.rows.map(row=>[row.day,row.value.customerName,row.value.status,row.value.total])))),table(['Ngày','Khách hàng','Trạng thái','Tổng đơn','Thao tác'],r.rows.slice(0,200).map(row=>[row.day,row.value.customerName,row.value.status,money(row.value.total),button('Mở hóa đơn',()=>openRecord(store,'orders',row.id,request))])));if(r.rows.length>200)section.append(node('p','Hiển thị 200 chứng từ đầu; tệp CSV chứa toàn bộ phạm vi đã tải.','muted'));out.append(section);}}finally{review.disabled=false;}});review.classList.add('primary');const manage=button('Kết quả kinh doanh tạm tính',async()=>{const v=++version;manage.disabled=true;out.replaceChildren(node('p','Đang tải dữ liệu theo kỳ…'));try{for(const store of state.store==='all'?Object.keys(state.config.stores):[state.store]){const alive=()=>v===version&&request===state.request;const parts=[];for(const name of ['orders','payroll','deliveries','businessEntries']){const data=await scanRows(api,store,name,{alive,max:2000});if(!data||!alive())return;parts.push(data);}if(!alive())return;const first=parts[0].meta;if(!first||parts.some(p=>p.truncated||!p.meta||p.meta.revision!==first.revision||p.meta.generation!==first.generation||(p.meta.adminEpoch??0)!==(first.adminEpoch??0))){out.append(node('p',storeName(store)+': Dữ liệu chưa đầy đủ hoặc vừa thay đổi. Tải lại.','error'));continue;}const result=managementReport(...parts.map(p=>p.rows),from.e.value,to.e.value);const section=card(storeName(store),'Theo ngày bán và kỳ lương; không phải dòng tiền.');const summary=table(['Chỉ tiêu','Số tiền'],result.rows.map(([label,value])=>[label,value===null?'Chưa đủ dữ liệu':money(value)]));summary.classList.add('management-table');section.append(summary);for(const w of result.warnings)section.append(node('p',w,'muted'));section.append(button('Xuất CSV kết quả',()=>download(`ket-qua-${store}.csv`,makeCsv(['Chỉ tiêu','Số tiền (đ)'],[...result.rows,...result.warnings.map(w=>[w,''])]))));out.append(section);}}finally{manage.disabled=false;}});const ledger=button('Chứng từ quản trị',async()=>{const v=++version;out.replaceChildren();for(const store of state.store==='all'?Object.keys(state.config.stores):[state.store]){const data=await scanRows(api,store,'businessEntries',{alive:()=>v===version&&request===state.request,max:2000});if(!data||v!==version||request!==state.request)return;const section=card(storeName(store),'Chứng từ mới, không suy lịch sử.');const rows=data.rows.map(r=>r.value);section.append(table(['Ngày','Loại','Nội dung','Số tiền','Thao tác'],rows.slice(0,200).map(r=>[r.date,ledgerLabels[r.kind]??'Chứng từ cũ',r.label,money(r.amount),button('Chi tiết',()=>openRecord(store,'businessEntries',r.id,request))])));section.append(button('Xuất CSV',()=>download(`chung-tu-${store}.csv`,makeCsv(['Ngày','Loại','Nội dung','Số tiền','Mã','Tham chiếu','Ghi chú'],rows.map(r=>[r.date,r.kind,r.label,r.amount,r.id,r.ref,r.note])))));if(data.truncated)section.append(node('p','Chưa tải đủ dữ liệu.','error'));out.append(section);}});panel.append(form,review,manage,ledger,out);if(state.config.commands?.['business.expense']){const section=card('Ghi chứng từ quản trị','Chọn đúng cửa hàng, nhập mã tham chiếu từ danh sách chứng từ. Mọi lần ghi đều phải xem trước.');const store=choose('Cửa hàng',Object.entries(state.config.stores)),kind=choose('Loại chứng từ',['expense','expenseReverse','salaryPay','salaryAdjust','supplierBill','supplierPay','supplierDueDate','fundOpen','fundClose','fundTransfer','otherIncome','otherExpense','capitalIn','capitalOut','dueDate'].filter(value=>state.config.commands?.['business.'+value]).map(value=>[value,ledgerLabels[value]])),ref=input('Mã tham chiếu (nếu có)'),label=input('Nội dung'),amount=input('Số tiền nguyên VND','number'),method=choose('Phương thức',[['cash','Tiền mặt'],['bank','Chuyển khoản'],['none','Không phát sinh tiền']]),date=input('Ngày chứng từ','date'),note=input('Ghi chú / hạn yyyy-MM-dd'),reason=input('Lý do ít nhất 4 từ'),preview=node('div');date.e.value=today;if(state.store!=='all')store.select.value=state.store;const fields=node('div',undefined,'field-grid');fields.append(store.wrap,kind.wrap,ref.wrap,label.wrap,amount.wrap,method.wrap,date.wrap,note.wrap,reason.wrap);let edit=0;for(const el of [store.select,kind.select,ref.e,label.e,amount.e,method.select,date.e,note.e,reason.e])el.addEventListener('input',()=>{edit++;preview.replaceChildren();});const planBtn=button('Xem trước chứng từ',async()=>{const n=++edit;const value=Number(amount.e.value||'0');if(!Number.isSafeInteger(value)||value<0||value>1000000000000)throw Error('Số tiền không hợp lệ.');planBtn.disabled=true;try{const plan=await api('admin/preview',{store:store.select.value,commands:[{type:'business.'+kind.select.value,id:crypto.randomUUID(),reason:reason.e.value,args:{ref:ref.e.value.trim(),label:label.e.value.trim(),amount:value,method:method.select.value,date:date.e.value,note:note.e.value}}]});if(n===edit&&request===state.request&&preview.isConnected)admin.presentPlan(preview,plan);}finally{planBtn.disabled=false;}});section.append(fields,planBtn,preview);panel.append(section);}}
  async function related(store,id,container,request){const value=await api(`admin/related/${encodeURIComponent(id)}?store=${encodeURIComponent(store)}`);if(request!==state.request||!container.isConnected)return;const panel=card('Hàng hóa và chứng từ liên quan',`${value.product.name} · ${storeName(store)}`);panel.append(node('p',`${value.product.lots?.length??0} lô hàng · ${value.orders.length} hóa đơn · ${value.moves} phiếu nhập/xuất · ${value.deliveries} chuyến giao`));panel.append(node('p',value.hasHistory?'Hàng đã có lịch sử. Hãy xử lý chứng từ sai và ngừng bán/ẩn hàng khi đủ điều kiện. Không xóa lịch sử để làm khớp số liệu.':'Chưa tìm thấy lịch sử trong dữ liệu thử. Có thể dùng chức năng xóa hàng chưa sử dụng; hệ thống sẽ kiểm tra lại trước khi lưu.'));panel.append(table(['Khách hàng','Trạng thái','Tổng đơn','Thao tác'],value.orders.slice(0,100).map(o=>[o.customerName,o.status,money(o.total),button('Xem hóa đơn',()=>openRecord(store,'orders',o.id,request))])));if(value.orders.length>100)panel.append(node('p','Hiển thị 100 hóa đơn đầu.','muted'));container.replaceChildren(panel);}

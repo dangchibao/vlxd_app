@@ -2,6 +2,11 @@
 
 Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công việc; kết quả cũ không thay thế kiểm tra mới.
 
+## Super Admin chuyển hàng giữa hai cửa hàng — 07/12/2026
+
+- Chọn hàng nhận theo ID hoặc sao chép thành mã mới. Phiếu hiển thị mã hai đầu, lượng gửi/nhận và tồn dự kiến. Backend chỉ cho phép quy đổi khác đơn vị chính khi danh mục có hệ số rõ ràng, người dùng xác nhận và số lượng cùng giá vốn quy đổi chính xác. Hai đầu ghi cùng phiếu, lưu ID đối ứng và nguồn gốc lô. Cặp gợi ý do người dùng lưu trên trình duyệt, dùng được hai chiều và có thể thay hoặc hủy.
+- 11 ca Super Admin đạt, gồm Dart domain, sao chép, quy đổi, chuyển ngược, mất phản hồi, bản xem trước cũ và lỗi lưu giả lập. Edge ở 390/1440 px qua luồng chọn, tìm không dấu và nhớ/hủy liên kết với API mẫu. Chưa chạy trên Firestore Emulator hoặc điện thoại thật trong lượt này.
+
 ## Chốt phiên bản 1.0.19+20 — kết thúc giai đoạn phát triển (05/12)
 
 Chủ yêu cầu chốt bản và kết thúc giai đoạn phát triển. Từ đây chỉ vận hành; sửa mã hoặc tác động production khi chủ yêu cầu mới.
