@@ -210,4 +210,64 @@ test('compiled business engine through Web API and actual REST emulator: amend i
    assert.equal(targetRows.find(row=>row.code===id).deleted,true);
    assert.deepEqual((await backend.snapshots([source]))[source],unchangedSource);
  }
+ await t.test('two-way transfer across different SKUs conserves inventory cost and replays once',async()=>{
+   const bay='bay-hai',hai='hai-soc',bayId='TRANSFER-BH',haiId='TRANSFER-HS';
+   const date='2026-01-01',reason='Chuyển kho thử nghiệm hai chiều';
+   const apply=plan=>post(`admin/plans/${plan.id}/apply`,{digest:plan.digest,accepted:true});
+   const preview=input=>post('admin/transfer/preview',{reason,...input});
+   const read=()=>backend.snapshots([bay,hai]);
+   const product=(snapshots,store)=>snapshots[store].data.products.find(p=>p.id===(store===bay?bayId:haiId));
+   const lot=(snapshots,store,id)=>product(snapshots,store).lots.find(l=>l.id===id);
+   const cost=snapshots=>[bay,hai].flatMap(store=>product(snapshots,store).lots)
+     .reduce((sum,row)=>sum+row.area*row.cost,0)/10000;
+   for(const [store,id,args,area,unitCost] of [
+     [bay,bayId,{code:'BH-M2',unit:'m²',secondaryUnit:'thùng',ratio:14400,supplier:'NCC mẫu Bảy Hải',price:150000},100000,90000],
+     [hai,haiId,{code:'HS-HOP',unit:'thùng',ratio:0,supplier:'NCC mẫu Hai Sóc',price:195000},30000,110000],
+   ]){
+     for(const command of [
+       {type:'product.save',id,reason,args:{name:'Gạch mẫu điều chuyển',...args}},
+       {type:'stock.receive',id,reason,args:{lotId:id+'-LOT',date,area,cost:unitCost}},
+     ])await apply(await post('admin/preview',{store,commands:[command]}));
+   }
+   const before=await read();
+   assert.equal(cost(before),1230000);
+   const forward={source:bay,target:hai,productId:bayId,destinationProductId:haiId,lotId:bayId+'-LOT',quantity:28800};
+   await post('admin/transfer/preview',{...forward,reason},422);
+   await post('admin/transfer/preview',{...forward,reason,confirmConversion:true,quantity:10001},422);
+   assert.deepEqual(await read(),before);
+   const going=await preview({...forward,confirmConversion:true});
+   assert.deepEqual([going.transfer.code,going.transfer.destinationCode,going.transfer.receivedQuantity,going.transfer.receivedCost],['BH-M2','HS-HOP',20000,129600]);
+   assert.deepEqual(await read(),before,'Preview must leave both stores unchanged');
+   const outgoing=await apply(going);
+   const moved=await read();
+   assert.deepEqual(await apply(going),outgoing);
+   assert.deepEqual(await read(),moved,'Retry must leave stock, movements and revisions unchanged');
+   assert.equal(lot(moved,bay,bayId+'-LOT').area,71200);
+   assert.equal(lot(moved,hai,haiId+'-LOT').area,30000);
+   const receivingLot=lot(moved,hai,going.transfer.destinationLotId);
+   assert.equal(receivingLot.area,20000);assert.equal(receivingLot.cost,129600);
+   assert.deepEqual(receivingLot.transferOrigin,{store:bay,productId:bayId,lotId:bayId+'-LOT',date:lot(before,bay,bayId+'-LOT').date,
+     receiptId:before[bay].data.stockMoves.find(row=>row.lot===bayId+'-LOT').id,supplierId:null,supplierName:null,cost:90000,unit:'m²'});
+   assert.equal(cost(moved),cost(before));
+
+   const back=await preview({source:hai,target:bay,productId:haiId,destinationProductId:bayId,
+     lotId:going.transfer.destinationLotId,quantity:10000,confirmConversion:true});
+   assert.deepEqual([back.transfer.code,back.transfer.destinationCode,back.transfer.receivedQuantity,back.transfer.receivedCost],['HS-HOP','BH-M2',14400,90000]);
+   const incoming=await apply(back),after=await read();
+   assert.deepEqual(await apply(back),incoming);
+   assert.deepEqual(await read(),after);
+   assert.equal(lot(after,hai,going.transfer.destinationLotId).area,10000);
+   const returned=lot(after,bay,back.transfer.destinationLotId);
+   assert.equal(returned.area,14400);assert.equal(returned.cost,90000);
+   assert.deepEqual(returned.transferOrigin,receivingLot.transferOrigin);
+   assert.equal(cost(after),cost(before));
+   for(const [store,counterpart] of [[bay,haiId],[hai,bayId]]){
+     assert.deepEqual({...product(after,store),lots:[]},{...product(before,store),lots:[]});
+     for(const key of ['orders','customers','requests','businessEntries'])assert.deepEqual(after[store].data[key],before[store].data[key]);
+     const newMoves=after[store].data.stockMoves.filter(row=>[going,back].some(plan=>row.transferId===plan.transfer.destinationLotId));
+     assert.equal(newMoves.length,2);
+     assert(newMoves.every(row=>row.otherProductId===counterpart));
+     assert.equal(after[store].meta.adminEpoch,before[store].meta.adminEpoch+2);
+   }
+ });
 });
