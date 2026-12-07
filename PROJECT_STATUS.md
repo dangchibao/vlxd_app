@@ -4,6 +4,8 @@ Cập nhật: **05/12/2026**, Asia/Saigon. Đây là điểm tiếp tục công 
 
 ## Super Admin chuyển hàng giữa hai cửa hàng — 07/12/2026
 
+- Đã phát hành lên Cloudflare Pages production `vlxd-admin` theo yêu cầu ngày 07/12. Deployment `be9f8508-fb33-4f4e-a822-a315db724296` từ commit `91d8323`. Bản quay lui `36e5bed0-eb45-40ea-9b85-627858f59e28`. Xác nhận 16/16 tệp công khai khớp gói phát hành, trang chính công bố chế độ cho ghi với 71 lệnh và API chuyển kho yêu cầu đăng nhập. Phát hành mã Super Admin, không tạo giao dịch production.
+
 - Chọn hàng nhận theo ID hoặc sao chép thành mã mới. Phiếu hiển thị mã hai đầu, lượng gửi/nhận và tồn dự kiến. Backend chỉ cho phép quy đổi khác đơn vị chính khi danh mục có hệ số rõ ràng, người dùng xác nhận và số lượng cùng giá vốn quy đổi chính xác. Hai đầu ghi cùng phiếu, lưu ID đối ứng và nguồn gốc lô. Cặp gợi ý do người dùng lưu trên trình duyệt, dùng được hai chiều và có thể thay hoặc hủy.
 - 11 ca Super Admin đạt, gồm Dart domain, sao chép, quy đổi, chuyển ngược, mất phản hồi, bản xem trước cũ và lỗi lưu giả lập. Edge ở 390/1440 px qua luồng chọn, tìm không dấu và nhớ/hủy liên kết với API mẫu.
 - `node tools/vlxd.mjs test-emulator backend-emulator` đạt 2/2 trên Auth và Firestore Emulator `demo-vlxd-superadmin`. Phiếu mẫu chuyển 2,88 m² (90.000 đ/m²) thành 2 thùng (129.600 đ/thùng), rồi chuyển ngược 1 thùng thành 1,44 m². Tổng giá trị hai kho của cặp hàng mẫu là 1.230.000 đ ở cả ba mốc. Gửi lại từng phiếu trả đúng biên nhận và giữ nguyên ảnh chụp dữ liệu, gồm cả tồn, phiếu kho và phiên bản. Chưa thử trên điện thoại thật.
